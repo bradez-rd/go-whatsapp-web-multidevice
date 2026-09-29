@@ -346,13 +346,16 @@ func handleReceipt(ctx context.Context, evt *events.Receipt, deviceID string, cl
 		log.Infof("%s was delivered to %s at %s: %+v", evt.MessageIDs[0], evt.SourceString(), evt.Timestamp, evt)
 	}
 
-	// Forward receipt (ack) event to webhook or Chatwoot if configured
-	// Note: Receipt events are not rate limited as they are critical for message delivery status
+	// Forward receipt (ack) events with bounded concurrency. A reconnect can
+	// produce thousands of receipts, and every slow webhook has its own retry
+	// loop. Backpressure here keeps those callbacks from starving sends.
 	if sendReceipt {
 		go func(e *events.Receipt, c *whatsmeow.Client) {
 			webhookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			if err := forwardReceiptToWebhook(webhookCtx, e, deviceID, c); err != nil {
+			if err := withReceiptWebhookSlot(webhookCtx, func() error {
+				return forwardReceiptToWebhook(webhookCtx, e, deviceID, c)
+			}); err != nil {
 				logrus.Errorf("Failed to forward ack event to webhook: %v", err)
 			}
 		}(evt, client)

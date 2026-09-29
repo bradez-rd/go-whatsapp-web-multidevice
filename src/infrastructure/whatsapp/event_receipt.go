@@ -10,6 +10,24 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
+// Receipt bursts can contain thousands of events after a reconnect. If a
+// webhook is slow, starting one retry loop per receipt without backpressure
+// exhausts HTTP/DB capacity and can delay the Signal identity store used by
+// outbound sends. Keep acknowledgement delivery concurrent, but bounded.
+const maxConcurrentReceiptWebhookDeliveries = 16
+
+var receiptWebhookSlots = make(chan struct{}, maxConcurrentReceiptWebhookDeliveries)
+
+func withReceiptWebhookSlot(ctx context.Context, deliver func() error) error {
+	select {
+	case receiptWebhookSlots <- struct{}{}:
+		defer func() { <-receiptWebhookSlots }()
+		return deliver()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func getReceiptTypeDescription(evt types.ReceiptType) string {
 	switch evt {
 	case types.ReceiptTypeDelivered:
