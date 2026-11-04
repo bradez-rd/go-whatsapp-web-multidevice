@@ -154,6 +154,9 @@ func (service serviceUser) Avatar(ctx context.Context, request domainUser.Avatar
 		if avatarCtx.Err() == context.DeadlineExceeded {
 			return response, pkgError.ContextError("Error timeout get avatar!")
 		}
+		if errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) || errors.Is(err, whatsmeow.ErrProfilePictureNotSet) {
+			return response, pkgError.NotFound("profile picture is hidden or not set")
+		}
 		// If is_community=true failed, retry with is_community=false as fallback
 		if isCommunity {
 			avatarCtx2, cancel2 := context.WithTimeout(ctx, 5*time.Second)
@@ -167,6 +170,9 @@ func (service serviceUser) Avatar(ctx context.Context, request domainUser.Avatar
 				if avatarCtx2.Err() == context.DeadlineExceeded {
 					return response, pkgError.ContextError("Error timeout get avatar!")
 				}
+				if errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) || errors.Is(err, whatsmeow.ErrProfilePictureNotSet) {
+					return response, pkgError.NotFound("profile picture is hidden or not set")
+				}
 				return response, err
 			}
 		} else {
@@ -175,7 +181,7 @@ func (service serviceUser) Avatar(ctx context.Context, request domainUser.Avatar
 	}
 
 	if pic == nil {
-		return response, errors.New("no avatar found")
+		return response, pkgError.NotFound("profile picture is hidden or not set")
 	}
 
 	response.URL = pic.URL

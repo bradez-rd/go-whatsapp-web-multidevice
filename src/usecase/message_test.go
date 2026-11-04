@@ -217,6 +217,70 @@ func TestMarkAsPlayedRejectsInvalidStoredMessage(t *testing.T) {
 	}
 }
 
+func TestDownloadMediaUsesFullMessageIdentity(t *testing.T) {
+	targetChat := types.NewJID("628111111111", types.DefaultUserServer)
+	service, repo, ctx := newDownloadMediaTestService(targetChat, &domainChatStorage.Message{
+		ID: "colliding-media-id", ChatJID: targetChat.String(), DeviceID: "device-a@s.whatsapp.net",
+		Timestamp: time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC),
+	})
+
+	_, err := service.DownloadMedia(ctx, domainMessage.DownloadMediaRequest{
+		MessageID: "colliding-media-id",
+		Phone:     targetChat.String(),
+	})
+
+	require.Error(t, err)
+	assert.Equal(t, "device-a@s.whatsapp.net", repo.deviceID)
+	assert.Equal(t, targetChat.String(), repo.chatJID)
+	assert.Equal(t, "colliding-media-id", repo.messageID)
+	assert.ErrorContains(t, err, "does not contain downloadable media")
+	assert.NotContains(t, err.Error(), "does not belong to chat")
+}
+
+func TestDownloadMediaReturnsNotFoundForMissingScopedMessage(t *testing.T) {
+	targetChat := types.NewJID("628333333333", types.DefaultUserServer)
+	service, _, ctx := newDownloadMediaTestService(targetChat, nil)
+
+	_, err := service.DownloadMedia(ctx, domainMessage.DownloadMediaRequest{
+		MessageID: "missing-media-id",
+		Phone:     targetChat.String(),
+	})
+
+	require.Error(t, err)
+	genericErr, ok := err.(interface{ StatusCode() int })
+	require.True(t, ok)
+	assert.Equal(t, 404, genericErr.StatusCode())
+}
+
+type downloadMediaRepo struct {
+	domainChatStorage.IChatStorageRepository
+	message   *domainChatStorage.Message
+	deviceID  string
+	chatJID   string
+	messageID string
+}
+
+func (repo *downloadMediaRepo) GetMessageByIDChatAndDevice(deviceID, chatJID, messageID string) (*domainChatStorage.Message, error) {
+	repo.deviceID = deviceID
+	repo.chatJID = chatJID
+	repo.messageID = messageID
+	return repo.message, nil
+}
+
+func newDownloadMediaTestService(targetChat types.JID, message *domainChatStorage.Message) (serviceMessage, *downloadMediaRepo, context.Context) {
+	repo := &downloadMediaRepo{message: message}
+	deviceJID := types.NewJID("device-a", types.DefaultUserServer)
+	client := &whatsmeow.Client{Store: &waStore.Device{ID: &deviceJID}}
+	ctx := whatsapp.ContextWithDevice(context.Background(), whatsapp.NewDeviceInstance("device-a", client, repo))
+	service := serviceMessage{
+		chatStorageRepo: repo,
+		validateJIDFn: func(_ *whatsmeow.Client, _ string) (types.JID, error) {
+			return targetChat, nil
+		},
+	}
+	return service, repo, ctx
+}
+
 func TestMessageActionsDeleteStoredMessageAfterWhatsAppSuccess(t *testing.T) {
 	tests := []struct {
 		name string

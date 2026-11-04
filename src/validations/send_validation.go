@@ -409,6 +409,7 @@ func ValidateSendAudio(ctx context.Context, request domainSend.AudioRequest) err
 			"audio/vnd.wav":  true,
 			"audio/vnd.wave": true,
 			"audio/wave":     true,
+			"audio/webm":     true,
 			"audio/x-pn-wav": true,
 			"audio/x-wav":    true,
 		}
@@ -425,7 +426,8 @@ func ValidateSendAudio(ctx context.Context, request domainSend.AudioRequest) err
 			availableMimesStr += k + ","
 		}
 
-		if !availableMimes[request.Audio.Header.Get("Content-Type")] {
+		contentType := strings.TrimSpace(strings.Split(request.Audio.Header.Get("Content-Type"), ";")[0])
+		if !availableMimes[contentType] {
 			return pkgError.ValidationError(fmt.Sprintf("your audio type is not allowed. please use (%s)", availableMimesStr))
 		}
 	}

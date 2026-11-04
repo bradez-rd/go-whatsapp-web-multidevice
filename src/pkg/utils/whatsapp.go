@@ -928,14 +928,14 @@ func SanitizePhone(phone *string) {
 	}
 }
 
-// IsOnWhatsapp checks if a number is registered on WhatsApp
-func IsOnWhatsapp(client *whatsmeow.Client, jid string) bool {
+// CheckIsOnWhatsapp checks if a number is registered on WhatsApp, returning error on timeout or query failure
+func CheckIsOnWhatsapp(client *whatsmeow.Client, jid string) (bool, error) {
 	// only check if the jid is a user with @s.whatsapp.net
 	if strings.Contains(jid, "@s.whatsapp.net") {
 		// Extract phone number from JID and add + prefix for international format
 		phone := strings.TrimSuffix(jid, "@s.whatsapp.net")
 		if phone == "" {
-			return false
+			return false, pkgError.InvalidJID("phone number cannot be empty")
 		}
 
 		// whatsmeow expects international format with + prefix
@@ -943,33 +943,39 @@ func IsOnWhatsapp(client *whatsmeow.Client, jid string) bool {
 			phone = "+" + phone
 		}
 
-		// Add timeout to prevent indefinite blocking
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// Add timeout (5s) strictly lower than client request timeout to avoid ambiguity
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
 		data, err := client.IsOnWhatsApp(ctx, []string{phone})
 		if err != nil {
-			logrus.Error("Failed to check if user is on whatsapp: ", err)
-			return false
+			logrus.Warnf("Failed to query IsOnWhatsApp for %s: %v", phone, err)
+			return false, pkgError.WaValidationQuery(fmt.Sprintf("Failed to check if user is on WhatsApp (not submitted to WhatsApp): %v", err))
 		}
 
 		// Empty response means number not found/invalid
 		if len(data) == 0 {
-			return false
+			return false, nil
 		}
 
 		// Check if any result indicates the number is NOT on WhatsApp
 		for _, v := range data {
 			if !v.IsIn {
-				return false
+				return false, nil
 			}
 		}
 
-		return true
+		return true, nil
 	}
 
 	// For non-user JIDs (groups, newsletters), skip validation
-	return true
+	return true, nil
+}
+
+// IsOnWhatsapp checks if a number is registered on WhatsApp
+func IsOnWhatsapp(client *whatsmeow.Client, jid string) bool {
+	isOnWa, err := CheckIsOnWhatsapp(client, jid)
+	return err == nil && isOnWa
 }
 
 // ValidateJidWithLogin validates JID with login check
@@ -991,8 +997,14 @@ func ValidateJidWithLogin(client *whatsmeow.Client, jid string) (types.JID, erro
 		return parsedJID, nil
 	}
 
-	if config.WhatsappAccountValidation && !IsOnWhatsapp(client, jid) {
-		return types.JID{}, pkgError.InvalidJID(fmt.Sprintf("Phone %s is not on whatsapp", jid))
+	if config.WhatsappAccountValidation {
+		isOnWa, checkErr := CheckIsOnWhatsapp(client, jid)
+		if checkErr != nil {
+			return types.JID{}, checkErr
+		}
+		if !isOnWa {
+			return types.JID{}, pkgError.InvalidJID(fmt.Sprintf("Phone %s is not on whatsapp", jid))
+		}
 	}
 
 	return parsedJID, nil

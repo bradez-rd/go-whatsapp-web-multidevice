@@ -663,6 +663,36 @@ func TestValidateSendAudio(t *testing.T) {
 			err: nil,
 		},
 		{
+			name: "should accept webm audio for server-side PTT conversion",
+			args: args{request: domainSend.AudioRequest{
+				BaseRequest: domainSend.BaseRequest{
+					Phone: "1728937129312@s.whatsapp.net",
+				},
+				Audio: &multipart.FileHeader{
+					Filename: "voice-note.webm",
+					Size:     100,
+					Header:   map[string][]string{"Content-Type": {"audio/webm"}},
+				},
+				PTT: true,
+			}},
+			err: nil,
+		},
+		{
+			name: "should ignore codec parameters in an allowed audio MIME",
+			args: args{request: domainSend.AudioRequest{
+				BaseRequest: domainSend.BaseRequest{
+					Phone: "1728937129312@s.whatsapp.net",
+				},
+				Audio: &multipart.FileHeader{
+					Filename: "voice-note.ogg",
+					Size:     100,
+					Header:   map[string][]string{"Content-Type": {"audio/ogg; codecs=opus"}},
+				},
+				PTT: true,
+			}},
+			err: nil,
+		},
+		{
 			name: "should error with empty phone",
 			args: args{request: domainSend.AudioRequest{
 				BaseRequest: domainSend.BaseRequest{
@@ -694,7 +724,7 @@ func TestValidateSendAudio(t *testing.T) {
 					Header:   map[string][]string{"Content-Type": {"text/plain"}},
 				},
 			}},
-			err: pkgError.ValidationError("your audio type is not allowed. please use (audio/aac,audio/amr,audio/flac,audio/m4a,audio/m4r,audio/mp3,audio/mpeg,audio/ogg,audio/vnd.wav,audio/vnd.wave,audio/wav,audio/wave,audio/wma,audio/x-ms-wma,audio/x-pn-wav,audio/x-wav,)"),
+			err: pkgError.ValidationError("your audio type is not allowed. please use (audio/aac,audio/amr,audio/flac,audio/m4a,audio/m4r,audio/mp3,audio/mpeg,audio/ogg,audio/vnd.wav,audio/vnd.wave,audio/wav,audio/wave,audio/webm,audio/wma,audio/x-ms-wma,audio/x-pn-wav,audio/x-wav,)"),
 		},
 	}
 

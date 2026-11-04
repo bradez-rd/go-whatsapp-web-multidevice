@@ -809,3 +809,18 @@ func TestExtractContextInfoInteractiveMessage(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckIsOnWhatsappNonUserData(t *testing.T) {
+	// Group JIDs must always return true and nil without invoking WhatsApp client
+	ok, err := CheckIsOnWhatsapp(nil, "123456789@g.us")
+	if !ok || err != nil {
+		t.Fatalf("expected group JID to return true, nil; got %v, %v", ok, err)
+	}
+
+	// Empty phone should return error
+	ok, err = CheckIsOnWhatsapp(nil, "@s.whatsapp.net")
+	if ok || err == nil {
+		t.Fatalf("expected empty phone to return error; got %v, %v", ok, err)
+	}
+}
+

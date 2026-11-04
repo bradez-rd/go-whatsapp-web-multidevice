@@ -48,7 +48,7 @@ func (s *serviceDevice) GetDevice(_ context.Context, deviceID string) (*domainDe
 		device := convertInstance(inst)
 		return &device, nil
 	}
-	return nil, fmt.Errorf("device %s not found", deviceID)
+	return nil, pkgError.NotFound(fmt.Sprintf("device %s not found", deviceID))
 }
 
 func (s *serviceDevice) AddDevice(ctx context.Context, deviceID string, webhook *chatstorage.DeviceWebhookConfig) (*domainDevice.Device, error) {
@@ -187,7 +187,7 @@ func (s *serviceDevice) ReconnectDevice(_ context.Context, deviceID string) erro
 		client.Disconnect()
 		return client.Connect()
 	}
-	return fmt.Errorf("device %s not found", deviceID)
+	return pkgError.NotFound(fmt.Sprintf("device %s not found", deviceID))
 }
 
 func (s *serviceDevice) GetStatus(_ context.Context, deviceID string) (bool, bool, error) {
@@ -210,7 +210,7 @@ func (s *serviceDevice) GetStatus(_ context.Context, deviceID string) (bool, boo
 		_ = state
 		return client.IsConnected(), client.IsLoggedIn(), nil
 	}
-	return false, false, fmt.Errorf("device %s not found", deviceID)
+	return false, false, pkgError.NotFound(fmt.Sprintf("device %s not found", deviceID))
 }
 
 // SetDeviceWebhook sets the webhook URL for a specific device.

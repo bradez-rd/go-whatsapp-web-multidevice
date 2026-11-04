@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -455,31 +456,42 @@ func (service serviceMessage) DownloadMedia(ctx context.Context, request domainM
 		return response, pkgError.ErrWaCLI
 	}
 
-	dataWaRecipient, err := utils.ValidateJidWithLogin(client, request.Phone)
+	dataWaRecipient, err := service.validateJID(client, request.Phone)
 	if err != nil {
 		return response, err
 	}
+	chatJID := dataWaRecipient.ToNonAD().String()
 
-	// Query the message from chat storage
-	message, err := service.chatStorageRepo.GetMessageByID(request.MessageID)
+	// Messages are keyed by (id, chat_jid, device_id). An ID-only lookup can
+	// select a colliding row from another chat or device and expose the wrong
+	// media keys, so downloads must always use the full storage identity.
+	message, err := service.chatStorageRepo.GetMessageByIDChatAndDevice(
+		deviceIDFromContext(ctx),
+		chatJID,
+		request.MessageID,
+	)
 	if err != nil {
 		return response, fmt.Errorf("message not found: %v", err)
 	}
 
 	if message == nil {
-		return response, fmt.Errorf("message with ID %s not found", request.MessageID)
+		return response, pkgError.NotFound(fmt.Sprintf(
+			"message with ID %s not found for current device and chat %s",
+			request.MessageID,
+			chatJID,
+		))
 	}
 
 	directPath := utils.ResolveMediaDirectPath(message.DirectPath, message.URL)
 
 	// Check if message has media
 	if message.MediaType == "" || directPath == "" {
-		return response, fmt.Errorf("message %s does not contain downloadable media", request.MessageID)
+		return response, pkgError.UnprocessableEntity(fmt.Sprintf("message %s does not contain downloadable media", request.MessageID))
 	}
 
-	// Verify the message is from the specified chat
-	if message.ChatJID != dataWaRecipient.String() {
-		return response, fmt.Errorf("message %s does not belong to chat %s", request.MessageID, dataWaRecipient.String())
+	// Defensive identity check before reading media keys or provider paths.
+	if message.ChatJID != chatJID || message.DeviceID != deviceIDFromContext(ctx) {
+		return response, pkgError.NotFound(fmt.Sprintf("message %s not found for current device and chat %s", request.MessageID, chatJID))
 	}
 
 	// Create directory structure for organized storage
@@ -508,6 +520,14 @@ func (service serviceMessage) DownloadMedia(ctx context.Context, request domainM
 	// Download the media using existing utils.ExtractMedia function
 	extractedMedia, err := utils.ExtractMedia(ctx, client, dateDir, downloadableMsg)
 	if err != nil {
+		switch {
+		case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403):
+			return response, pkgError.Forbidden(fmt.Sprintf("media for message %s is no longer authorized by WhatsApp", request.MessageID))
+		case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404):
+			return response, pkgError.NotFound(fmt.Sprintf("media for message %s was not found by WhatsApp", request.MessageID))
+		case errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410):
+			return response, pkgError.Gone(fmt.Sprintf("media for message %s has expired in WhatsApp", request.MessageID))
+		}
 		return response, fmt.Errorf("failed to download media: %v", err)
 	}
 
