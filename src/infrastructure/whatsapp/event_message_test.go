@@ -46,6 +46,27 @@ func TestBuildEventPayloadIncludesIsFromMe(t *testing.T) {
 	}
 }
 
+func TestNonRenderableControlMessagesAreFilteredWithoutDroppingContent(t *testing.T) {
+	for _, msg := range []*waE2E.Message{
+		{SenderKeyDistributionMessage: &waE2E.SenderKeyDistributionMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}},
+		{PinInChatMessage: &waE2E.PinInChatMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}},
+		{AssociatedChildMessage: &waE2E.FutureProofMessage{}, MessageContextInfo: &waE2E.MessageContextInfo{}},
+	} {
+		if !isNonRenderableControlMessage(msg) {
+			t.Fatalf("control envelope should be filtered: %v", populatedMessageFields(msg))
+		}
+	}
+	for _, msg := range []*waE2E.Message{
+		{SenderKeyDistributionMessage: &waE2E.SenderKeyDistributionMessage{}, Conversation: protoString("hello")},
+		{AssociatedChildMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{Conversation: protoString("hello")}}},
+		{ImageMessage: &waE2E.ImageMessage{}},
+	} {
+		if isNonRenderableControlMessage(msg) {
+			t.Fatalf("message content should be preserved: %v", populatedMessageFields(msg))
+		}
+	}
+}
+
 func TestBuildEventPayloadBusinessFields(t *testing.T) {
 	businessName := "Acme Store"
 	newEvent := func(isFromMe bool, verified *types.VerifiedName) *events.Message {

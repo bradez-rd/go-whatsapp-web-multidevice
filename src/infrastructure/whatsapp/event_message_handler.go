@@ -208,6 +208,10 @@ func materializeSecretEditMessage(ctx context.Context, evt *events.Message, clie
 }
 
 func handleWebhookForward(ctx context.Context, evt *events.Message, client *whatsmeow.Client, preparedPoll ...*webhookPollPayload) {
+	if isNonRenderableControlMessage(utils.UnwrapMessage(evt.Message)) {
+		log.Debugf("Skipping non-renderable control webhook for message %s", sanitizeLogText(evt.Info.ID))
+		return
+	}
 	// Skip webhook for protocol messages that are internal sync messages
 	if protocolMessage := evt.Message.GetProtocolMessage(); protocolMessage != nil {
 		protocolType := protocolMessage.GetType().String()

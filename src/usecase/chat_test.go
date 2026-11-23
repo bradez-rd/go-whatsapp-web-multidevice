@@ -16,6 +16,17 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 )
 
+func TestNormalizeHistoryChatJID(t *testing.T) {
+	if got := normalizeHistoryChatJID("18298530267"); got != "18298530267@s.whatsapp.net" {
+		t.Fatalf("plain phone normalized to %q", got)
+	}
+	for _, jid := range []string{"120363000000000000@g.us", "12345@lid", "not-a-phone"} {
+		if got := normalizeHistoryChatJID(jid); got != jid {
+			t.Fatalf("JID %q changed to %q", jid, got)
+		}
+	}
+}
+
 func TestGetChatMessagesMapsReactions(t *testing.T) {
 	accountJID := types.NewJID("628999999999", types.DefaultUserServer)
 	deviceID := accountJID.String()

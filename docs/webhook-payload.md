@@ -8,6 +8,8 @@ Multidevice application.
 The webhook system sends HTTP POST requests to configured URLs whenever WhatsApp events occur. Each webhook request
 includes event data in JSON format and security headers for verification.
 
+Standalone key-distribution, pin-in-chat, and associated-child control envelopes with no renderable content are filtered before webhook forwarding. An envelope containing text or recognized media remains a `message`. Undecryptable messages continue to use the `message` event with explicit availability metadata.
+
 ## Available Webhook Events
 
 The following events can be received via webhook:
@@ -477,6 +479,7 @@ to use canonical message IDs and sender JIDs without device suffixes.
 | `payload.chat_id`                  | string   | Chat identifier (group or individual chat). A LID chat whose phone number is known is reported as that phone JID, as on message events |
 | `payload.chat_lid`                 | string   | Original LID chat identifier when WhatsApp supplied a LID before normalization, or a 1:1 chat's LID taken from `recipient_alt` |
 | `payload.from`                     | string   | JID of the user who triggered the receipt                 |
+| `payload.is_from_me`               | boolean  | Whether the receipt came from the connected account, including its linked devices and LID addresses |
 | `payload.from_lid`                 | string   | LID of the user (if available)                            |
 | `payload.sender_alt`               | string   | The user's other address (phone or LID), when WhatsApp supplied one |
 | `payload.recipient_alt`            | string   | The recipient's other address (phone or LID) in a 1:1 chat, when WhatsApp supplied one |

@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	domainChat "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chat"
@@ -102,6 +103,7 @@ func (service serviceChat) GetChatMessages(ctx context.Context, request domainCh
 	if err = validations.ValidateGetChatMessages(ctx, &request); err != nil {
 		return response, err
 	}
+	request.ChatJID = normalizeHistoryChatJID(request.ChatJID)
 
 	deviceID := deviceIDFromContext(ctx)
 	if deviceID == "" {
@@ -264,6 +266,13 @@ func (service serviceChat) GetChatMessages(ctx context.Context, request domainCh
 	}).Info("Retrieved chat messages successfully")
 
 	return response, nil
+}
+
+func normalizeHistoryChatJID(jid string) string {
+	if jid == "" || strings.IndexFunc(jid, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return jid
+	}
+	return jid + "@s.whatsapp.net"
 }
 
 // storageDeviceID returns the identity chat storage files this request's rows

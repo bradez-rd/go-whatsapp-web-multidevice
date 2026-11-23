@@ -941,6 +941,9 @@ func ExtractMedia(ctx context.Context, client *whatsmeow.Client, storageLocation
 		extractedMedia.Caption = media.GetCaption()
 	case *waE2E.StickerMessage:
 		extractedMedia.MimeType = media.GetMimetype()
+		if extractedMedia.MimeType == "" {
+			extractedMedia.MimeType = "image/webp"
+		}
 	case *waE2E.DocumentMessage:
 		extractedMedia.MimeType = media.GetMimetype()
 		extractedMedia.Caption = media.GetCaption()

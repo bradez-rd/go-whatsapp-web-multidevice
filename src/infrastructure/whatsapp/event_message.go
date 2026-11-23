@@ -259,6 +259,33 @@ func hasRecognizedMessageType(msg *waE2E.Message) bool {
 	}
 }
 
+// Whatsmeow has already processed these protocol envelopes. A standalone
+// envelope has no chat content, so forwarding it as "message" creates a
+// phantom bubble downstream. Mixed envelopes retain their real content.
+func isNonRenderableControlMessage(msg *waE2E.Message) bool {
+	if msg == nil || msg.GetConversation() != "" || msg.GetExtendedTextMessage() != nil || hasRecognizedMessageType(msg) {
+		return false
+	}
+	if child := msg.GetAssociatedChildMessage().GetMessage(); child != nil {
+		if child.GetConversation() != "" || child.GetExtendedTextMessage() != nil || hasRecognizedMessageType(child) {
+			return false
+		}
+	}
+	if msg.GetSenderKeyDistributionMessage() == nil && msg.GetPinInChatMessage() == nil && msg.GetAssociatedChildMessage() == nil {
+		return false
+	}
+	controlOnly := true
+	msg.ProtoReflect().Range(func(field protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		switch string(field.Name()) {
+		case "senderKeyDistributionMessage", "pinInChatMessage", "associatedChildMessage", "messageContextInfo":
+		default:
+			controlOnly = false
+		}
+		return controlOnly
+	})
+	return controlOnly
+}
+
 // populatedMessageFields lists the proto field names set on msg (e.g.
 // "interactiveMessage", "templateMessage"), using reflection purely for
 // field descriptors — never field values — so this is safe to log at warn

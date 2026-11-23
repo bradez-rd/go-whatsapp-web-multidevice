@@ -262,7 +262,12 @@ func sendRequestExtras(ctx context.Context, extra ...whatsmeow.SendRequestExtra)
 // "reach-out timelock" rejection is a WhatsApp server-side restriction that the
 // client cannot retry around, so it is surfaced as-is via normalizeSendError.
 func (service serviceSend) wrapSendMessage(ctx context.Context, client *whatsmeow.Client, recipient types.JID, msg *waE2E.Message, content string, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	ts, err := client.SendMessage(ctx, recipient, msg, sendRequestExtras(ctx, extra...)...)
+	// The HTTP caller may time out after WhatsApp accepted the frame. Keep the
+	// send alive for a bounded interval so its acknowledgement and local storage
+	// are not lost when the request context is cancelled.
+	sendCtx, cancelSend := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer cancelSend()
+	ts, err := client.SendMessage(sendCtx, recipient, msg, sendRequestExtras(ctx, extra...)...)
 	if err != nil {
 		return whatsmeow.SendResponse{}, normalizeSendError(err)
 	}
@@ -276,7 +281,7 @@ func (service serviceSend) wrapSendMessage(ctx context.Context, client *whatsmeo
 	// hold the SQLite writer for a while; busy_timeout is 30s) — with a short
 	// deadline the sent message is silently missing from the chat viewer.
 	go func() {
-		storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 		defer cancel()
 
 		if err := service.chatStorageRepo.StoreSentMessageWithContext(storeCtx, ts.ID, senderJID, recipient.String(), content, ts.Timestamp, msg); err != nil {
@@ -1399,6 +1404,24 @@ func (service serviceSend) SendLocation(ctx context.Context, request domainSend.
 	return response, nil
 }
 
+func resolveFFmpegExecutable() (string, error) {
+	if configured := strings.TrimSpace(os.Getenv("FFMPEG_PATH")); configured != "" {
+		if path, err := exec.LookPath(configured); err == nil {
+			return path, nil
+		}
+	}
+	if executable, err := os.Executable(); err == nil {
+		name := "ffmpeg"
+		if strings.EqualFold(filepath.Ext(executable), ".exe") {
+			name += ".exe"
+		}
+		if path, err := exec.LookPath(filepath.Join(filepath.Dir(executable), name)); err == nil {
+			return path, nil
+		}
+	}
+	return exec.LookPath("ffmpeg")
+}
+
 func (service serviceSend) SendAudio(ctx context.Context, request domainSend.AudioRequest) (response domainSend.GenericResponse, err error) {
 	// Validate request
 	err = validations.ValidateSendAudio(ctx, request)
@@ -1467,91 +1490,96 @@ func (service serviceSend) SendAudio(ctx context.Context, request domainSend.Aud
 	}
 
 	// For PTT (voice notes), WhatsApp requires "audio/ogg; codecs=opus"
+	sendAsPTT := request.PTT
 	// Check if it's an OGG file and add codec info for PTT
-	if request.PTT && strings.HasPrefix(audioMimeType, "audio/ogg") {
+	if sendAsPTT && strings.HasPrefix(audioMimeType, "audio/ogg") {
 		audioMimeType = "audio/ogg; codecs=opus"
 	}
 
 	// Generate waveform for PTT voice notes
 	var waveformData []byte
-	if request.PTT && tempAudioPath != "" {
+	if sendAsPTT && tempAudioPath != "" {
 		waveformData = generateWaveform(tempAudioPath, audioDuration)
 	}
 
 	// If PTT is requested, convert audio to OGG Opus format for WhatsApp voice note compatibility
 	// WhatsApp clients require OGG Opus format for voice notes to play correctly
-	if request.PTT {
+	if sendAsPTT {
 		// Check if already OGG format - skip conversion
 		isAlreadyOgg := strings.HasPrefix(audioMimeType, "audio/ogg") ||
 			strings.HasPrefix(audioMimeType, "application/ogg")
 
 		if !isAlreadyOgg {
-			// Check if ffmpeg is installed
-			_, err := exec.LookPath("ffmpeg")
-			if err != nil {
-				return response, pkgError.InternalServerError("ffmpeg not installed (required for PTT voice notes)")
+			ffmpegPath, lookupErr := resolveFFmpegExecutable()
+			if lookupErr != nil {
+				logrus.Warn("ffmpeg unavailable for PTT conversion; sending standard audio")
+				sendAsPTT = false
+				waveformData = nil
+			} else {
+
+				// Get absolute base directory for temporary files
+				absBaseDir, err := filepath.Abs(config.PathSendItems)
+				if err != nil {
+					return response, pkgError.InternalServerError(fmt.Sprintf("failed to resolve base directory: %v", err))
+				}
+
+				generateUUID := fiberUtils.UUIDv4()
+
+				// Save input audio to temporary file
+				inputPath := filepath.Join(absBaseDir, fmt.Sprintf("audio_input_%s", generateUUID))
+				if err := os.WriteFile(inputPath, audioBytes, 0644); err != nil {
+					return response, pkgError.InternalServerError(fmt.Sprintf("failed to save audio for conversion: %v", err))
+				}
+				deletedItems = append(deletedItems, inputPath)
+
+				// Output path for converted OGG Opus file
+				outputPath := filepath.Join(absBaseDir, fmt.Sprintf("audio_ptt_%s.ogg", generateUUID))
+				deletedItems = append(deletedItems, outputPath)
+
+				// Convert to OGG Opus using ffmpeg
+				// Opus codec is required for WhatsApp voice notes
+				// -c:a libopus: Use Opus codec
+				// -b:a 64k: Bitrate (64kbps is good quality for voice)
+				// -vbr on: Variable bitrate for better quality
+				// -application voip: Optimize for voice
+				// -ar 48000: Sample rate (Opus requires 48kHz)
+				// -ac 1: Mono (WhatsApp voice notes are mono)
+				convCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+				defer cancel()
+
+				cmdConvert := exec.CommandContext(convCtx, ffmpegPath,
+					"-i", inputPath,
+					"-c:a", "libopus",
+					"-b:a", "64k",
+					"-vbr", "on",
+					"-application", "voip",
+					"-ar", "48000",
+					"-ac", "1",
+					"-y", // Overwrite output if exists
+					outputPath,
+				)
+
+				var stderr bytes.Buffer
+				cmdConvert.Stderr = &stderr
+
+				if err := cmdConvert.Run(); err != nil {
+					logrus.Errorf("ffmpeg PTT conversion failed: %v, stderr: %s", err, stderr.String())
+					sendAsPTT = false
+					waveformData = nil
+				} else {
+					// Keep the original audio if the converted output cannot be read.
+					convertedAudio, readErr := os.ReadFile(outputPath)
+					if readErr != nil {
+						logrus.Errorf("ffmpeg PTT output unavailable: %v", readErr)
+						sendAsPTT = false
+						waveformData = nil
+					} else {
+						audioBytes = convertedAudio
+						audioMimeType = "audio/ogg; codecs=opus"
+						logrus.Infof("Converted audio to OGG Opus for PTT: %d bytes", len(audioBytes))
+					}
+				}
 			}
-
-			// Get absolute base directory for temporary files
-			absBaseDir, err := filepath.Abs(config.PathSendItems)
-			if err != nil {
-				return response, pkgError.InternalServerError(fmt.Sprintf("failed to resolve base directory: %v", err))
-			}
-
-			generateUUID := fiberUtils.UUIDv4()
-
-			// Save input audio to temporary file
-			inputPath := filepath.Join(absBaseDir, fmt.Sprintf("audio_input_%s", generateUUID))
-			if err := os.WriteFile(inputPath, audioBytes, 0644); err != nil {
-				return response, pkgError.InternalServerError(fmt.Sprintf("failed to save audio for conversion: %v", err))
-			}
-			deletedItems = append(deletedItems, inputPath)
-
-			// Output path for converted OGG Opus file
-			outputPath := filepath.Join(absBaseDir, fmt.Sprintf("audio_ptt_%s.ogg", generateUUID))
-			deletedItems = append(deletedItems, outputPath)
-
-			// Convert to OGG Opus using ffmpeg
-			// Opus codec is required for WhatsApp voice notes
-			// -c:a libopus: Use Opus codec
-			// -b:a 64k: Bitrate (64kbps is good quality for voice)
-			// -vbr on: Variable bitrate for better quality
-			// -application voip: Optimize for voice
-			// -ar 48000: Sample rate (Opus requires 48kHz)
-			// -ac 1: Mono (WhatsApp voice notes are mono)
-			convCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-			defer cancel()
-
-			cmdConvert := exec.CommandContext(convCtx, "ffmpeg",
-				"-i", inputPath,
-				"-c:a", "libopus",
-				"-b:a", "64k",
-				"-vbr", "on",
-				"-application", "voip",
-				"-ar", "48000",
-				"-ac", "1",
-				"-y", // Overwrite output if exists
-				outputPath,
-			)
-
-			var stderr bytes.Buffer
-			cmdConvert.Stderr = &stderr
-
-			if err := cmdConvert.Run(); err != nil {
-				logrus.Errorf("ffmpeg PTT conversion failed: %v, stderr: %s", err, stderr.String())
-				return response, pkgError.InternalServerError(fmt.Sprintf("failed to convert audio to OGG Opus for PTT: %v", err))
-			}
-
-			// Read converted audio
-			audioBytes, err = os.ReadFile(outputPath)
-			if err != nil {
-				return response, pkgError.InternalServerError(fmt.Sprintf("failed to read converted audio: %v", err))
-			}
-
-			// Update MIME type to OGG Opus
-			audioMimeType = "audio/ogg; codecs=opus"
-
-			logrus.Infof("Converted audio to OGG Opus for PTT: %d bytes", len(audioBytes))
 		} else {
 			// Already OGG format, ensure MIME type is correctly set
 			audioMimeType = "audio/ogg; codecs=opus"
@@ -1574,7 +1602,7 @@ func (service serviceSend) SendAudio(ctx context.Context, request domainSend.Aud
 			FileSHA256:    audioUploaded.FileSHA256,
 			FileEncSHA256: audioUploaded.FileEncSHA256,
 			MediaKey:      audioUploaded.MediaKey,
-			PTT:           proto.Bool(request.PTT),
+			PTT:           proto.Bool(sendAsPTT),
 			Seconds:       proto.Uint32(audioDuration),
 			Waveform:      waveformData,
 		},

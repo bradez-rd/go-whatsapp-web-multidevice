@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,6 +27,20 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestResolveFFmpegExecutableFromConfiguredPath(t *testing.T) {
+	name := "ffmpeg"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	configured := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(configured, nil, 0755))
+	t.Setenv("FFMPEG_PATH", configured)
+
+	resolved, err := resolveFFmpegExecutable()
+	require.NoError(t, err)
+	assert.Equal(t, configured, resolved)
+}
 
 func writeOrientedJPEG(t *testing.T, path string, orientation byte) {
 	t.Helper()

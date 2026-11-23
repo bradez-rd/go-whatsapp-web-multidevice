@@ -126,6 +126,7 @@ func TestCreateReceiptPayloadOwnLinkedDeviceReadSelf(t *testing.T) {
 	assert.Equal(t, []types.MessageID{"3A1", "3A2"}, payload["ids"])
 	assert.Equal(t, contact.String(), payload["chat_id"])
 	assert.Equal(t, own.String(), payload["from"], "device suffix must be stripped from the sender")
+	assert.Equal(t, true, payload["is_from_me"], "own LID receipts must retain their authoritative direction")
 	assert.Equal(t, "read-self", payload["receipt_type"])
 }
 

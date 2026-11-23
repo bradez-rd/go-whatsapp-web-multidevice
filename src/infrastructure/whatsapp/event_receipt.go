@@ -82,6 +82,7 @@ func createReceiptPayload(ctx context.Context, evt *events.Receipt, deviceID str
 	// Resolve sender JID (convert LID to phone number if needed)
 	normalizedSenderJID := NormalizeJIDFromLID(ctx, senderJID, client)
 	payload["from"] = normalizedSenderJID.ToNonAD().String()
+	payload["is_from_me"] = evt.IsFromMe
 	addChatwootIdentityAliases(payload, evt.Chat, senderJID, evt.SenderAlt, evt.RecipientAlt)
 	addSenderDisplayName(ctx, client, payload, false, "")
 
