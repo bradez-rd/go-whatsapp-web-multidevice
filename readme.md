@@ -8,6 +8,8 @@
 
 </div>
 
+La imagen Docker de este repositorio escucha en el puerto 3001 y su Compose publica `3001:3001`. Configure `APP_PORT=3001` al usarla fuera de Compose; el binario ejecutado sin configuración conserva su valor predeterminado independiente.
+
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/aldinokemal)
 [![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 

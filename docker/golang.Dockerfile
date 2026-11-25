@@ -26,7 +26,8 @@ ARG APP_GID=20000
 RUN addgroup -g "${APP_GID}" gowa && \
 	adduser -D -u "${APP_UID}" -G gowa -h /app gowauser
 
-ENV TZ=UTC
+ENV TZ=UTC \
+	APP_PORT=3001
 WORKDIR /app
 
 # Copy compiled from builder.
@@ -36,7 +37,8 @@ RUN chmod +x /entrypoint.sh && chown -R gowauser:gowa /app
 
 # Root only for entrypoint (ownership fix on volumes); process becomes gowauser.
 USER root
+EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-	CMD wget -qO- "http://127.0.0.1:${APP_PORT:-3000}/health" >/dev/null || exit 1
+	CMD wget -qO- "http://127.0.0.1:${APP_PORT:-3001}/health" >/dev/null || exit 1
 ENTRYPOINT ["/entrypoint.sh"]
 CMD [ "rest" ]
