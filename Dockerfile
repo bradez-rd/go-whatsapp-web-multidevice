@@ -2,7 +2,11 @@
 # STEP 1 build executable binary
 ############################
 FROM golang:1.26-alpine3.23 AS builder
-RUN apk add --no-cache gcc musl-dev gcompat
+RUN for attempt in 1 2 3; do \
+        apk add --no-cache gcc musl-dev gcompat && break; \
+        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+        sleep 5; \
+    done
 WORKDIR /whatsapp
 
 # Cache dependencies — only re-downloads when go.mod/go.sum change
@@ -19,7 +23,11 @@ RUN go build -v -ldflags="-w -s" -o /app/whatsapp
 ## STEP 2 build a smaller image
 ############################
 FROM alpine:3.23
-RUN apk add --no-cache ffmpeg libwebp-tools poppler-utils tzdata su-exec
+RUN for attempt in 1 2 3; do \
+        apk add --no-cache ffmpeg libwebp-tools poppler-utils tzdata su-exec && break; \
+        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+        sleep 5; \
+    done
 
 # BusyBox adduser rejects uid == gid when that gid already exists as a group; use distinct ids.
 # Host bind mounts (if entrypoint cannot chown): chown -R 20001:20000 storages statics
