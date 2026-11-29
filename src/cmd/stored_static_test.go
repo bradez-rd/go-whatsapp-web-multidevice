@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"encoding/base64"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -144,6 +146,38 @@ func TestStoredStaticEscapedNamesAndConditionalRequests(t *testing.T) {
 	}
 	_, ok := storedStaticRelative("/statics/media/%zz")
 	require.False(t, ok)
+}
+
+func TestStoredStaticRequiresBasicAuthWhenConfigured(t *testing.T) {
+	root := t.TempDir()
+	prevRoot := storedStaticRoot
+	prevBase := config.AppBasePath
+	storedStaticRoot = root
+	config.AppBasePath = ""
+	t.Cleanup(func() {
+		storedStaticRoot = prevRoot
+		config.AppBasePath = prevBase
+	})
+
+	png := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "qrcode"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "qrcode", "scan.png"), png, 0o644))
+
+	app := fiber.New()
+	app.Use(newBasicAuthMiddleware(map[string]string{"operator": "secret123"}))
+	registerStoredStatic(app)
+
+	unauthReq := httptest.NewRequest(http.MethodGet, "/statics/qrcode/scan.png", nil)
+	unauthResp, err := app.Test(unauthReq)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusUnauthorized, unauthResp.StatusCode)
+
+	authReq := httptest.NewRequest(http.MethodGet, "/statics/qrcode/scan.png", nil)
+	creds := base64.StdEncoding.EncodeToString([]byte("operator:secret123"))
+	authReq.Header.Set(fiber.HeaderAuthorization, "Basic "+creds)
+	authResp, err := app.Test(authReq)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, authResp.StatusCode)
 }
 
 func mustGet(t *testing.T, app *fiber.App, path string) *httpResponse {

@@ -78,11 +78,9 @@ func restServer(_ *cobra.Command, _ []string) {
 
 	app := fiber.New(fiberConfig)
 
-	// CORS must precede the static routes so cross-origin UIs (gowa-ui) can
+	// CORS must precede the protected routes so cross-origin UIs (gowa-ui) can
 	// fetch media under /statics and authenticate with the headers below.
 	app.Use(newCORSMiddleware())
-
-	registerStoredStatic(app)
 
 	app.Use(middleware.Recovery())
 	app.Use(middleware.RequestTimeout(middleware.DefaultRequestTimeout))
@@ -162,8 +160,10 @@ func restServer(_ *cobra.Command, _ []string) {
 		app.Use(newBasicAuthMiddleware(account))
 	}
 
+	registerStoredStatic(app)
+
 	// State-changing browser requests must come from a trusted origin. Routes
-	// registered above (health, stored files, Chatwoot webhooks, OAuth) are
+	// registered above (health, Chatwoot webhooks, OAuth) are
 	// unchanged. Non-browser clients that send no Origin or Referer are still
 	// accepted.
 	app.Use(middleware.BrowserOriginGuard())
