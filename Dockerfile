@@ -2,16 +2,21 @@
 # STEP 1 build executable binary
 ############################
 FROM golang:1.26-alpine3.23 AS builder
-RUN for attempt in 1 2 3; do \
-        apk add --no-cache gcc musl-dev gcompat && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+RUN --mount=type=cache,id=gowa-apk-1,target=/var/cache/apk,sharing=locked \
+    for attempt in 1 2 3 4 5; do \
+        apk add --timeout 120 --cache-dir /var/cache/apk --cache-packages --cache-predownload --update-cache gcc musl-dev gcompat && break; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
         sleep 5; \
     done
 WORKDIR /whatsapp
 
 # Cache dependencies — only re-downloads when go.mod/go.sum change
 COPY ./src/go.mod ./src/go.sum ./
-RUN go mod download
+RUN for attempt in 1 2 3; do \
+        go mod download && break; \
+        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+        sleep 5; \
+    done
 
 # Copy source and build
 COPY ./src .
@@ -23,9 +28,10 @@ RUN go build -v -ldflags="-w -s" -o /app/whatsapp
 ## STEP 2 build a smaller image
 ############################
 FROM alpine:3.23
-RUN for attempt in 1 2 3; do \
-        apk add --no-cache ffmpeg libwebp-tools poppler-utils tzdata su-exec && break; \
-        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+RUN --mount=type=cache,id=gowa-apk-2,target=/var/cache/apk,sharing=locked \
+    for attempt in 1 2 3 4 5; do \
+        apk add --timeout 120 --cache-dir /var/cache/apk --cache-packages --cache-predownload --update-cache ffmpeg libwebp-tools poppler-utils tzdata su-exec && break; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
         sleep 5; \
     done
 
