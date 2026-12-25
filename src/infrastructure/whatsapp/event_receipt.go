@@ -95,10 +95,10 @@ func createReceiptPayload(ctx context.Context, evt *events.Receipt, deviceID str
 	payload["receipt_type_description"] = getReceiptTypeDescription(evt.Type)
 
 	// Wrap in body structure
-	body["event"] = "message.ack"
+	body["event"] = EventTypeMessageAck
 	body["timestamp"] = evt.Timestamp.Format(time.RFC3339)
 	if deviceID != "" {
-		body["device_id"] = deviceID
+		body["device_jid"] = deviceID
 	}
 	body["payload"] = payload
 
@@ -116,15 +116,24 @@ func forwardReceiptToWebhook(ctx context.Context, evt *events.Receipt, deviceID 
 	}
 
 	payload := createReceiptPayload(ctx, evt, deviceID, client)
-	return forwardPayloadToConfiguredWebhooks(ctx, payload, "message.ack")
+	return forwardPayloadToConfiguredWebhooks(ctx, payload, EventTypeMessageAck)
 }
 
-// shouldForwardReceipt suppresses duplicate contact receipts from linked devices
-// unless explicitly enabled. Own-device reads always pass because only the device
-// where the account owner opened the chat emits them.
+// shouldForwardReceipt suppresses duplicate delivery receipts from linked devices
+// unless explicitly enabled: every device of a user acknowledges delivery. Read and
+// played receipts pass from any device, the contact's or the account's own, because
+// only the device where the chat was opened or the media was played sends them.
+// read-self passes only from the account's own devices.
 func shouldForwardReceipt(evt *events.Receipt) bool {
 	if config.WhatsappWebhookAllDeviceReceipts || evt.Sender.Device == 0 {
 		return true
 	}
-	return evt.IsFromMe && (evt.Type == types.ReceiptTypeRead || evt.Type == types.ReceiptTypeReadSelf)
+	switch evt.Type {
+	case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		return true
+	case types.ReceiptTypeReadSelf:
+		return evt.IsFromMe
+	default:
+		return false
+	}
 }

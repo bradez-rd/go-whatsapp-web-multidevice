@@ -1,8 +1,11 @@
 package websocket
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainApp "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/app"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/domains/device"
 	"github.com/gofiber/contrib/v3/websocket"
 	"github.com/gofiber/fiber/v3"
 )
@@ -23,28 +27,37 @@ type wsConn interface {
 }
 
 type subscriber struct {
-	conn   wsConn
-	send   chan []byte
-	mu     sync.Mutex
-	closed bool
-	once   sync.Once
-	done   chan struct{} // closed when writeLoop returns
+	deviceID string
+	events   []string // webhook event names requested with ?events=, "*" for all
+	conn     wsConn
+	send     chan []byte
+	mu       sync.Mutex
+	closed   bool
+	once     sync.Once
+	done     chan struct{} // closed when writeLoop returns
 }
 
 // clientQueueSize bounds how many messages may wait for one client. A full
 // queue disconnects that client instead of stalling the hub.
 var clientQueueSize = 16
 
+// eventQueueSize replaces it for sockets subscribed to webhook events, which
+// arrive far more often than device codes.
+const eventQueueSize = 256
+
 // writeTimeout is the deadline for a single client write. A client that
 // stops reading is disconnected when the deadline passes.
 var writeTimeout = 10 * time.Second
 
-func newSubscriber(conn wsConn) *subscriber {
+func newSubscriber(conn wsConn, events []string) *subscriber {
 	size := clientQueueSize
+	if len(events) > 0 {
+		size = eventQueueSize
+	}
 	if size < 1 {
 		size = 1
 	}
-	return &subscriber{conn: conn, send: make(chan []byte, size), done: make(chan struct{})}
+	return &subscriber{conn: conn, events: events, send: make(chan []byte, size), done: make(chan struct{})}
 }
 
 // trySend enqueues payload without blocking. A full or closed queue reports
@@ -102,9 +115,10 @@ func (s *subscriber) writeLoop() {
 }
 
 type BroadcastMessage struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Result  any    `json:"result"`
+	DeviceID string `json:"-"` // server-side routing only
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Result   any    `json:"result"`
 }
 
 var (
@@ -117,8 +131,7 @@ var (
 
 // Publish delivers message to the hub or returns false when ctx ends first.
 // A full per-client queue cannot block this send: the hub drops that client
-// and keeps broadcasting to the others. Existing callers may also send on
-// Broadcast; the hub no longer writes sockets on its own goroutine.
+// and keeps broadcasting to the others.
 func Publish(ctx context.Context, message BroadcastMessage) bool {
 	if ctx == nil {
 		ctx = context.Background()
@@ -146,19 +159,37 @@ func handleUnregister(sub *subscriber) {
 	logrus.Println("connection unregistered")
 }
 
-func broadcastMessage(message BroadcastMessage) {
-	marshalMessage, err := json.Marshal(message)
-	if err != nil {
-		logrus.Println("marshal error:", err)
+// PublishEvent serializes the shared webhook body before returning. Only
+// queue writes happen here. Each socket handles its own network writes.
+func PublishEvent(deviceID, event string, body map[string]any) {
+	if event == "" {
+		return
+	}
+	broadcastMessage(BroadcastMessage{DeviceID: deviceID, Code: "WEBHOOK_EVENT", Message: event, Result: body}, event)
+}
+
+func broadcastMessage(message BroadcastMessage, event string) {
+	// An absent device selection is never a wildcard, even for legacy clients.
+	if message.DeviceID == "" {
+		return
+	}
+	clientsMu.Lock()
+	var subs []*subscriber
+	for sub := range clients {
+		if sub.deviceID == message.DeviceID && (event == "" || slices.Contains(sub.events, event) || slices.Contains(sub.events, "*")) {
+			subs = append(subs, sub)
+		}
+	}
+	clientsMu.Unlock()
+	if len(subs) == 0 {
 		return
 	}
 
-	clientsMu.Lock()
-	subs := make([]*subscriber, 0, len(clients))
-	for sub := range clients {
-		subs = append(subs, sub)
+	marshalMessage, err := json.Marshal(message)
+	if err != nil {
+		logrus.Warnf("Failed to marshal websocket frame %s for device %s", message.Code, message.DeviceID)
+		return
 	}
-	clientsMu.Unlock()
 
 	for _, sub := range subs {
 		if sub.trySend(marshalMessage) {
@@ -179,13 +210,32 @@ func RunHub() {
 			handleUnregister(conn)
 
 		case message := <-Broadcast:
-			logrus.Println("message received:", message)
-			broadcastMessage(message)
+			broadcastMessage(message, "")
 		}
 	}
 }
 
-func RegisterRoutes(app fiber.Router, service domainApp.IAppUsecase) {
+type deviceReader interface {
+	GetDevice(context.Context, string) (*device.Device, error)
+}
+
+// FETCH_DEVICES replies to the requester only. GET /devices has the full inventory.
+func (s *subscriber) replyDevices(service deviceReader) bool {
+	devices := []domainApp.DevicesResponse{}
+	if s.deviceID != "" {
+		slot, err := service.GetDevice(context.Background(), s.deviceID)
+		if err != nil || slot == nil || slot.ID != s.deviceID {
+			return false
+		}
+		devices = append(devices, domainApp.DevicesResponse{
+			Name: cmp.Or(slot.DisplayName, slot.PhoneNumber), Device: slot.ID, JID: slot.JID,
+		})
+	}
+	reply, err := json.Marshal(BroadcastMessage{Code: "LIST_DEVICES", Message: "Device found", Result: devices})
+	return err == nil && s.trySend(reply)
+}
+
+func RegisterRoutes(app fiber.Router, service deviceReader) {
 	app.Use("/ws", func(c fiber.Ctx) error {
 		if websocket.IsWebSocketUpgrade(c) {
 			return c.Next()
@@ -194,22 +244,21 @@ func RegisterRoutes(app fiber.Router, service domainApp.IAppUsecase) {
 	})
 
 	app.Get("/ws", func(c fiber.Ctx) error {
-		// Reject before the upgrade so an untrusted browser never joins the hub.
-		// The upgrader repeats the same allowlist, and non-browser clients that
-		// omit Origin stay allowed.
-		if !config.BrowserSourceAllowed(c.Host(), c.Get(fiber.HeaderOrigin), c.Get(fiber.HeaderReferer), c.Get("Sec-Fetch-Site")) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-				"code":    "CROSS_SITE_REQUEST_BLOCKED",
-				"message": "browser request origin is not allowed",
-			})
+		// A header or JID alias may have resolved to a different slot. Never
+		// subscribe a socket to a device the middleware did not select.
+		selected := c.Query("device_id")
+		if resolved, ok := c.Locals("device_id").(string); ok && selected != "" && selected != resolved {
+			return c.SendStatus(fiber.StatusBadRequest)
 		}
-		origins := config.TrustedBrowserOrigins(c.Host())
-		if len(origins) == 0 {
-			// An empty list makes the adapter allow every origin.
-			origins = []string{"http://127.0.0.1"}
-		}
-		return websocket.New(func(conn *websocket.Conn) {
-			sub := newSubscriber(conn)
+		return upgrade(c, func(conn *websocket.Conn) {
+			var events []string
+			for _, event := range strings.Split(conn.Query("events"), ",") {
+				if event = strings.ToLower(strings.TrimSpace(event)); event != "" {
+					events = append(events, event)
+				}
+			}
+			sub := newSubscriber(conn, events)
+			sub.deviceID = conn.Query("device_id")
 			defer func() {
 				sub.failSlow()
 				// The adapter recycles conn once this handler returns, so the
@@ -237,21 +286,35 @@ func RegisterRoutes(app fiber.Router, service domainApp.IAppUsecase) {
 						return
 					}
 
-					if messageData.Code == "FETCH_DEVICES" {
-						devices, _ := service.FetchDevices(context.Background())
-						Broadcast <- BroadcastMessage{
-							Code:    "LIST_DEVICES",
-							Message: "Device found",
-							Result:  devices,
-						}
+					if messageData.Code == "FETCH_DEVICES" && !sub.replyDevices(service) {
+						return
 					}
 				} else {
 					logrus.Println("unsupported message type:", messageType)
 				}
 			}
-		}, websocket.Config{
-			Origins:          origins,
-			AllowEmptyOrigin: true,
-		})(c)
+		})
 	})
+}
+
+// Share the browser origin policy across control and audio sockets.
+func upgrade(c fiber.Ctx, handler func(*websocket.Conn)) error {
+	// Reject before the upgrade so an untrusted browser never joins the hub.
+	// The upgrader repeats the same allowlist, and non-browser clients that
+	// omit Origin stay allowed.
+	if !config.BrowserSourceAllowed(c.Host(), c.Get(fiber.HeaderOrigin), c.Get(fiber.HeaderReferer), c.Get("Sec-Fetch-Site")) {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"code":    "CROSS_SITE_REQUEST_BLOCKED",
+			"message": "browser request origin is not allowed",
+		})
+	}
+	origins := config.TrustedBrowserOrigins(c.Host())
+	if len(origins) == 0 {
+		// An empty list makes the adapter allow every origin.
+		origins = []string{"http://127.0.0.1"}
+	}
+	return websocket.New(handler, websocket.Config{
+		Origins:          origins,
+		AllowEmptyOrigin: true,
+	})(c)
 }

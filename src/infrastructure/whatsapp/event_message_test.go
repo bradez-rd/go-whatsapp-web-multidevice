@@ -32,10 +32,7 @@ func TestBuildEventPayloadIncludesIsFromMe(t *testing.T) {
 		},
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessage {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessage, eventType)
 	}
@@ -108,8 +105,7 @@ func TestBuildEventPayloadBusinessFields(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, payload, err := buildEventPayload(context.Background(), nil, tt.evt)
-			assert.NoError(t, err)
+			_, payload := buildEventPayload(context.Background(), nil, tt.evt)
 
 			isBusiness, ok := payload["is_business"]
 			assert.Equal(t, tt.wantBusiness, ok)
@@ -155,10 +151,7 @@ func TestBuildEventPayloadIncludesPreparedPollAndStableBody(t *testing.T) {
 		ResolutionStatus:     pollResolutionResolved,
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt, poll)
-	if err != nil {
-		t.Fatalf("buildEventPayload: %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt, poll)
 	if eventType != EventTypeMessage {
 		t.Fatalf("event type = %q, want %q", eventType, EventTypeMessage)
 	}
@@ -194,10 +187,7 @@ func TestBuildEventPayloadRevokedIncludesIsFromMe(t *testing.T) {
 		},
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessageRevoked {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessageRevoked, eventType)
 	}
@@ -211,10 +201,7 @@ func TestBuildEventPayloadRevokedIncludesIsFromMe(t *testing.T) {
 func TestBuildEventPayloadReactionIncludesTargetMessageID(t *testing.T) {
 	evt := reactionEventForTest("reaction-event-1", "MSG100", "\U0001f44d")
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessageReaction {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessageReaction, eventType)
 	}
@@ -230,10 +217,7 @@ func TestBuildEventPayloadReactionWithoutKeyDoesNotPanic(t *testing.T) {
 	evt := reactionEventForTest("reaction-event-2", "MSG101", "\U0001f44d")
 	evt.Message.ReactionMessage.Key = nil
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessageReaction {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessageReaction, eventType)
 	}
@@ -263,6 +247,19 @@ func disableAutoDownloadMedia(t *testing.T) {
 	t.Cleanup(func() { config.WhatsappAutoDownloadMedia = previous })
 }
 
+func TestMessageContentDistinguishesFailedMediaFromUnknownKinds(t *testing.T) {
+	originalDownload, originalPath := config.WhatsappAutoDownloadMedia, config.PathMedia
+	config.WhatsappAutoDownloadMedia, config.PathMedia = true, t.TempDir()
+	t.Cleanup(func() { config.WhatsappAutoDownloadMedia, config.PathMedia = originalDownload, originalPath })
+
+	evt := businessEvent("expired", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}})
+	payload := map[string]any{}
+	assert.True(t, buildMessageContent(t.Context(), nil, evt, evt.Message, payload))
+	assert.NotContains(t, payload, "image")
+	evt.Message = &waE2E.Message{GroupInviteMessage: &waE2E.GroupInviteMessage{}}
+	assert.False(t, buildMessageContent(t.Context(), nil, evt, evt.Message, payload))
+}
+
 func TestBuildEventPayloadImageWithCaption(t *testing.T) {
 	disableAutoDownloadMedia(t)
 	caption := "Check this out!"
@@ -283,10 +280,7 @@ func TestBuildEventPayloadImageWithCaption(t *testing.T) {
 		},
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessage {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessage, eventType)
 	}
@@ -319,10 +313,7 @@ func TestBuildEventPayloadVideoWithCaption(t *testing.T) {
 		},
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessage {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessage, eventType)
 	}
@@ -352,10 +343,7 @@ func TestBuildEventPayloadImageWithoutCaption(t *testing.T) {
 		},
 	}
 
-	_, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	_, payload := buildEventPayload(context.Background(), nil, evt)
 	if _, ok := payload["body"]; ok {
 		t.Fatal("expected no body in payload for image without caption")
 	}
@@ -381,10 +369,7 @@ func TestBuildEventPayloadDocumentWithCaption(t *testing.T) {
 		},
 	}
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	if eventType != EventTypeMessage {
 		t.Fatalf("expected event type %s, got %s", EventTypeMessage, eventType)
 	}
@@ -458,8 +443,7 @@ func TestBuildEventPayloadQuotedBodyUsesQuotedCaption(t *testing.T) {
 				},
 			}
 
-			eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-			assert.NoError(t, err)
+			eventType, payload := buildEventPayload(context.Background(), nil, evt)
 			assert.Equal(t, EventTypeMessage, eventType)
 			assert.Contains(t, payload, "quoted_body")
 			assert.Equal(t, tt.wantQuotedBody, payload["quoted_body"])
@@ -488,10 +472,7 @@ func TestBuildEventPayloadContactIncludesPhoneNumber(t *testing.T) {
 		},
 	}
 
-	_, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	_, payload := buildEventPayload(context.Background(), nil, evt)
 
 	contact, ok := payload["contact"].(webhookContactPayload)
 	if !ok {
@@ -536,10 +517,7 @@ func TestBuildEventPayloadContactsArrayIncludesPhoneNumbers(t *testing.T) {
 		},
 	}
 
-	_, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	_, payload := buildEventPayload(context.Background(), nil, evt)
 
 	contacts, ok := payload["contacts_array"].([]webhookContactPayload)
 	if !ok {
@@ -652,9 +630,7 @@ func TestBuildEventPayloadIncludesSenderDisplayName(t *testing.T) {
 				Message: tt.message,
 			}
 
-			eventType, payload, err := buildEventPayload(context.Background(), client, evt)
-
-			assert.NoError(t, err)
+			eventType, payload := buildEventPayload(context.Background(), client, evt)
 			assert.Equal(t, tt.wantEvent, eventType)
 			assert.Equal(t, tt.sender.String(), payload["from"])
 			assert.Equal(t, "Live Push", payload["from_name"])
@@ -683,14 +659,10 @@ func TestBuildEventPayloadAlbumHeaderIncludesExpectedCounts(t *testing.T) {
 		AlbumMessage: &waE2E.AlbumMessage{ExpectedImageCount: &images, ExpectedVideoCount: &videos},
 	})
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	assert.Equal(t, EventTypeMessage, eventType)
 	assert.Equal(t, map[string]any{"expected_image_count": images, "expected_video_count": videos}, payload["album"])
-	assert.False(t, payloadHasNoRenderableContent(payload))
-	assert.True(t, hasRecognizedMessageType(evt.Message))
+	assert.True(t, buildMessageContent(t.Context(), nil, evt, evt.Message, map[string]any{}))
 	_, hasAlbumID := payload["album_id"]
 	assert.False(t, hasAlbumID)
 }
@@ -711,10 +683,7 @@ func TestBuildEventPayloadAlbumItemIncludesAlbumID(t *testing.T) {
 		},
 	})
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	assert.Equal(t, EventTypeMessage, eventType)
 	assert.Equal(t, "ALBUM1", payload["album_id"])
 	assert.Contains(t, payload, "image")
@@ -736,10 +705,7 @@ func TestBuildEventPayloadIgnoresNonAlbumAssociations(t *testing.T) {
 		},
 	})
 
-	_, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	_, payload := buildEventPayload(context.Background(), nil, evt)
 	_, hasAlbumID := payload["album_id"]
 	assert.False(t, hasAlbumID)
 }
@@ -748,10 +714,7 @@ func TestAlbumHeaderIsNotForwardedToChatwootAsUnsupported(t *testing.T) {
 	images := uint32(2)
 	evt := albumEventForTest("ALBUM2", &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{ExpectedImageCount: &images}})
 
-	eventType, payload, err := buildEventPayload(context.Background(), nil, evt)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
 	assert.True(t, isAlbumHeaderPayload(eventType, payload))
 	assert.False(t, isAlbumHeaderPayload(EventTypeMessage, map[string]any{"album_id": "ALBUM2", "image": "x.jpg"}))
 	assert.False(t, isAlbumHeaderPayload(EventTypeMessageReaction, payload))

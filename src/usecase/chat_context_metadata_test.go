@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -30,7 +31,7 @@ func TestGetChatMessagesExposesContextMetadata(t *testing.T) {
 
 			require.NoError(t, repo.StoreMessage(&domainChatStorage.Message{
 				ID: "message-1", ChatJID: chatJID, DeviceID: "device-a@s.whatsapp.net",
-				Sender: chatJID, Content: "context with metadata", Timestamp: now,
+				Sender: "device-a@s.whatsapp.net", IsFromMe: true, Content: "context with metadata", Timestamp: now,
 				ContextMetadata: metadata, ReferralMetadata: referral, CallMetadata: call,
 			}))
 			require.NoError(t, repo.StoreMessage(&domainChatStorage.Message{
@@ -39,7 +40,7 @@ func TestGetChatMessagesExposesContextMetadata(t *testing.T) {
 			}))
 			require.NoError(t, repo.StoreMessage(&domainChatStorage.Message{
 				ID: "message-1", ChatJID: chatJID, DeviceID: "device-b@s.whatsapp.net",
-				Sender: chatJID, Content: "context from another device", Timestamp: now,
+				Sender: "device-b@s.whatsapp.net", IsFromMe: true, Content: "context from another device", Timestamp: now,
 				ContextMetadata: `{"replied_to_id":"other-device-secret"}`,
 			}))
 
@@ -118,7 +119,7 @@ func TestUpdateAndQuotePreserveDeviceScopedContextMetadata(t *testing.T) {
 	replyID := "message-1"
 	contextInfo := &waE2E.ContextInfo{Expiration: proto.Uint32(3600)}
 	sender := serviceSend{chatStorageRepo: repo}
-	quoted := sender.mergeReplyContext(ctx, contextInfo, &replyID)
+	quoted := sender.mergeReplyContext(ctx, contextInfo, &replyID, types.JID{})
 	require.Same(t, contextInfo, quoted)
 	assert.Equal(t, replyID, quoted.GetStanzaID())
 	assert.Equal(t, "device-a@s.whatsapp.net", quoted.GetParticipant())

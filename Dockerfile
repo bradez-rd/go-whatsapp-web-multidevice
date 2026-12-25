@@ -1,7 +1,7 @@
 ############################
 # STEP 1 build executable binary
 ############################
-FROM golang:1.26-alpine3.23 AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 RUN --mount=type=cache,id=gowa-apk-1,target=/var/cache/apk,sharing=locked \
     for attempt in 1 2 3 4 5; do \
         apk add --timeout 120 --cache-dir /var/cache/apk --cache-packages --cache-predownload --update-cache gcc musl-dev gcompat && break; \
@@ -27,7 +27,7 @@ RUN go build -v -ldflags="-w -s" -o /app/whatsapp
 ############################
 ## STEP 2 build a smaller image
 ############################
-FROM alpine:3.23
+FROM alpine:3.25.0
 RUN --mount=type=cache,id=gowa-apk-2,target=/var/cache/apk,sharing=locked \
     for attempt in 1 2 3 4 5; do \
         apk add --timeout 120 --cache-dir /var/cache/apk --cache-packages --cache-predownload --update-cache ffmpeg libwebp-tools poppler-utils tzdata su-exec && break; \
