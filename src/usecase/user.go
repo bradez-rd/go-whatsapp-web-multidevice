@@ -114,17 +114,25 @@ func (service serviceUser) Info(ctx context.Context, request domainUser.InfoRequ
 			})
 		}
 
+		contact := lookupContactInfoWithAlt(ctx, client, jid, response.ResolvedLID)
+		contactName := cleanInfoDisplayName(whatsapp.PreferredContactDisplayName(contact, ""), jid, response.ResolvedLID)
+
 		data := domainUser.InfoResponseData{
+			Name:         contactName,
+			FullName:     cleanInfoDisplayName(contact.FullName, jid, response.ResolvedLID),
+			FirstName:    cleanInfoDisplayName(contact.FirstName, jid, response.ResolvedLID),
+			PushName:     cleanInfoDisplayName(contact.PushName, jid, response.ResolvedLID),
+			BusinessName: cleanInfoDisplayName(contact.BusinessName, jid, response.ResolvedLID),
 			Status:       userInfo.Status,
 			PictureID:    userInfo.PictureID,
 			Devices:      device,
 			VerifiedName: verifiedNameFromUserInfo(userInfo),
 		}
 
-		// Try to get name from storage if available (device-scoped to prevent data leak)
-		if service.chatStorageRepo != nil && deviceID != "" {
+		// Fall back to chat storage only when the contact store has no human name.
+		if data.Name == "" && service.chatStorageRepo != nil && deviceID != "" {
 			if chat, err := service.chatStorageRepo.GetChatByDevice(deviceID, jid.String()); err == nil && chat != nil {
-				data.Name = chat.Name
+				data.Name = cleanInfoDisplayName(chat.Name, jid, response.ResolvedLID)
 			} else if err != nil {
 				logrus.Debugf("Could not fetch chat name from storage for %s: %v", jid.String(), err)
 			}
@@ -134,6 +142,73 @@ func (service serviceUser) Info(ctx context.Context, request domainUser.InfoRequ
 	}
 
 	return response, nil
+}
+
+func lookupContactInfoWithAlt(ctx context.Context, client *whatsmeow.Client, jid types.JID, resolvedLID string) types.ContactInfo {
+	if client == nil || client.Store == nil || client.Store.Contacts == nil {
+		return types.ContactInfo{}
+	}
+	var merged types.ContactInfo
+	seen := make(map[types.JID]struct{}, 3)
+	merge := func(target types.JID) {
+		target = target.ToNonAD()
+		if target.IsEmpty() {
+			return
+		}
+		if _, ok := seen[target]; ok {
+			return
+		}
+		seen[target] = struct{}{}
+		stored, err := client.Store.Contacts.GetContact(ctx, target)
+		if err != nil || !stored.Found {
+			return
+		}
+		merged.Found = true
+		if strings.TrimSpace(merged.FullName) == "" {
+			merged.FullName = stored.FullName
+		}
+		if strings.TrimSpace(merged.FirstName) == "" {
+			merged.FirstName = stored.FirstName
+		}
+		if strings.TrimSpace(merged.PushName) == "" {
+			merged.PushName = stored.PushName
+		}
+		if strings.TrimSpace(merged.BusinessName) == "" {
+			merged.BusinessName = stored.BusinessName
+		}
+	}
+	merge(jid)
+	if resolvedLID != "" {
+		if lidJID, err := types.ParseJID(resolvedLID); err == nil && !lidJID.IsEmpty() {
+			merge(lidJID)
+		}
+	}
+	if client.Store.LIDs != nil {
+		if alt, err := client.Store.GetAltJID(ctx, jid.ToNonAD()); err == nil && !alt.IsEmpty() {
+			merge(alt)
+		}
+	}
+	return merged
+}
+
+func cleanInfoDisplayName(candidate string, jid types.JID, resolvedLID string) string {
+	trimmed := strings.TrimSpace(candidate)
+	if trimmed == "" || whatsapp.IsRedactedPhoneMask(trimmed) {
+		return ""
+	}
+	bare := jid.ToNonAD()
+	if trimmed == bare.String() || trimmed == bare.User || trimmed == jid.String() {
+		return ""
+	}
+	if resolvedLID != "" {
+		if lidJID, err := types.ParseJID(resolvedLID); err == nil && !lidJID.IsEmpty() {
+			lidBare := lidJID.ToNonAD()
+			if trimmed == lidBare.String() || trimmed == lidBare.User || trimmed == resolvedLID {
+				return ""
+			}
+		}
+	}
+	return trimmed
 }
 
 func (service serviceUser) Avatar(ctx context.Context, request domainUser.AvatarRequest) (response domainUser.AvatarResponse, err error) {

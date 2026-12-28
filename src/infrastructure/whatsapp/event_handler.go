@@ -161,15 +161,15 @@ func handleUndecryptableMessage(ctx context.Context, evt *events.UndecryptableMe
 		payload["from_name"] = evt.Info.PushName
 	}
 
-	deviceID := ""
+	webhookPayload := map[string]any{
+		"event":   EventTypeMessage,
+		"payload": payload,
+	}
 	if client != nil && client.Store != nil && client.Store.ID != nil {
 		deviceJID := NormalizeJIDFromLID(ctx, client.Store.ID.ToNonAD(), client)
-		deviceID = deviceJID.ToNonAD().String()
-	}
-	webhookPayload := map[string]any{
-		"event":     EventTypeMessage,
-		"device_id": deviceID,
-		"payload":   payload,
+		if jid := deviceJID.ToNonAD().String(); jid != "" {
+			webhookPayload["device_jid"] = jid
+		}
 	}
 	if err := forwardPayloadToConfiguredWebhooks(ctx, webhookPayload, EventTypeMessage); err != nil {
 		log.Warnf("Failed to forward undecryptable message %s: %v", evt.Info.ID, err)

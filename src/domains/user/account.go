@@ -25,6 +25,10 @@ type InfoResponseDataDevice struct {
 
 type InfoResponseData struct {
 	Name         string                   `json:"name"`
+	FullName     string                   `json:"full_name,omitempty"`
+	FirstName    string                   `json:"first_name,omitempty"`
+	PushName     string                   `json:"push_name,omitempty"`
+	BusinessName string                   `json:"business_name,omitempty"`
 	VerifiedName string                   `json:"verified_name"`
 	Status       string                   `json:"status"`
 	PictureID    string                   `json:"picture_id"`

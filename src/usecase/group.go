@@ -700,11 +700,22 @@ func groupParticipantPhoneUser(ctx context.Context, client *whatsmeow.Client, p 
 }
 
 func resolveParticipantDisplayName(ctx context.Context, client *whatsmeow.Client, seed string, lookupJID types.JID, wireJID types.JID, userInfo map[types.JID]types.UserInfo) string {
-	if seed != "" {
+	if seed != "" && !whatsapp.IsRedactedPhoneMask(seed) && seed != lookupJID.User && seed != lookupJID.ToNonAD().String() && seed != wireJID.User && seed != wireJID.ToNonAD().String() {
 		return seed
 	}
 	if s := contactDisplayName(ctx, client, lookupJID); s != "" {
 		return s
+	}
+	if wireJID != lookupJID {
+		if s := contactDisplayName(ctx, client, wireJID); s != "" {
+			return s
+		}
+	} else if client != nil && client.Store != nil && client.Store.LIDs != nil {
+		if alt, err := client.Store.GetAltJID(ctx, lookupJID.ToNonAD()); err == nil && !alt.IsEmpty() && alt.ToNonAD() != lookupJID.ToNonAD() {
+			if s := contactDisplayName(ctx, client, alt.ToNonAD()); s != "" {
+				return s
+			}
+		}
 	}
 	if s := verifiedNameFromUserInfo(userInfo[lookupJID]); s != "" {
 		return s
@@ -718,14 +729,19 @@ func resolveParticipantDisplayName(ctx context.Context, client *whatsmeow.Client
 }
 
 func contactDisplayName(ctx context.Context, client *whatsmeow.Client, jid types.JID) string {
-	if jid.IsEmpty() {
+	if jid.IsEmpty() || client == nil || client.Store == nil || client.Store.Contacts == nil {
 		return ""
 	}
-	contact, err := client.Store.Contacts.GetContact(ctx, jid)
+	bare := jid.ToNonAD()
+	contact, err := client.Store.Contacts.GetContact(ctx, bare)
 	if err != nil || !contact.Found {
 		return ""
 	}
-	return contactInfoDisplayName(contact)
+	name := contactInfoDisplayName(contact)
+	if whatsapp.IsRedactedPhoneMask(name) || name == bare.User || name == bare.String() {
+		return ""
+	}
+	return name
 }
 
 func contactInfoDisplayName(contact types.ContactInfo) string {

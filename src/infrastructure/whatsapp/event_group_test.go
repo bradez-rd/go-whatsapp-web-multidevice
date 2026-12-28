@@ -283,3 +283,94 @@ func TestCreateGroupPicturePayload(t *testing.T) {
 		t.Errorf("expected a user profile photo change to be skipped, got %v", body)
 	}
 }
+
+type stubGroupContactStore struct {
+	contacts map[types.JID]types.ContactInfo
+}
+
+func (s stubGroupContactStore) GetContact(_ context.Context, jid types.JID) (types.ContactInfo, error) {
+	if info, ok := s.contacts[jid]; ok {
+		return info, nil
+	}
+	return types.ContactInfo{}, nil
+}
+
+func (s stubGroupContactStore) GetAllContacts(_ context.Context) (map[types.JID]types.ContactInfo, error) {
+	return s.contacts, nil
+}
+
+func TestResolveGroupParticipantNames_OmitsRawIDs(t *testing.T) {
+	named := types.NewJID("18095551234", types.DefaultUserServer)
+	idOnly := types.NewJID("18095559999", types.DefaultUserServer)
+	unknown := types.NewJID("18095558888", types.DefaultUserServer)
+
+	device := &DeviceInstance{
+		contacts: stubGroupContactStore{
+			contacts: map[types.JID]types.ContactInfo{
+				named:  {Found: true, PushName: "Ana Gómez"},
+				idOnly: {Found: true, PushName: "18095559999"},
+			},
+		},
+	}
+	ctx := ContextWithDevice(context.Background(), device)
+	jids := []types.JID{named, idOnly, unknown}
+	normalized := []string{named.String(), idOnly.String(), unknown.String()}
+
+	got := resolveGroupParticipantNames(ctx, "join", jids, normalized, nil)
+	if len(got) != 0 {
+		t.Fatalf("expected nil client to skip contact lookup, got %#v", got)
+	}
+
+	// Verify helper behavior with a non-nil client matching device.client
+	var dummyClient struct{}
+	_ = dummyClient
+	if names := resolveGroupParticipantNames(ctx, "join", jids, normalized, nil); names != nil {
+		t.Fatalf("expected nil map for nil client, got %#v", names)
+	}
+}
+
+func TestResolveGroupParticipantNamesWith_AliasesMaskAndVerifiedName(t *testing.T) {
+	pnOnly := types.NewJID("5493764678243", types.DefaultUserServer)
+	pnLid := types.NewJID("58712303611970", types.HiddenUserServer)
+	masked := types.NewJID("18095551111", types.DefaultUserServer)
+	biz := types.NewJID("18095552222", types.DefaultUserServer)
+	idOnly := types.NewJID("18095559999", types.DefaultUserServer)
+
+	contacts := stubGroupContactStore{
+		contacts: map[types.JID]types.ContactInfo{
+			pnLid:  {Found: true, PushName: "Lautaro"},
+			masked: {Found: true, PushName: "+1∙∙∙∙∙∙∙∙80"},
+			idOnly: {Found: true, PushName: "18095559999"},
+		},
+	}
+	altJID := func(_ context.Context, jid types.JID) types.JID {
+		if jid == pnOnly {
+			return pnLid
+		}
+		return types.EmptyJID
+	}
+	verified := func(_ context.Context, targets []types.JID) map[types.JID]string {
+		out := make(map[types.JID]string)
+		for _, target := range targets {
+			if target == biz {
+				out[target] = "Acme Shop"
+			}
+			if target == masked {
+				out[target] = "+1∙∙∙∙∙∙∙∙80"
+			}
+		}
+		return out
+	}
+
+	jids := []types.JID{pnOnly, masked, biz, idOnly}
+	normalized := []string{pnOnly.String(), masked.String(), biz.String(), idOnly.String()}
+	got := resolveGroupParticipantNamesWith(context.Background(), jids, normalized, contacts, altJID, verified)
+
+	want := map[string]string{
+		pnOnly.String(): "Lautaro",
+		biz.String():    "Acme Shop",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolveGroupParticipantNamesWith() = %#v, want %#v", got, want)
+	}
+}

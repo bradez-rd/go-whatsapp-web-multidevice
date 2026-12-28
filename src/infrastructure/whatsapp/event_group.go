@@ -19,11 +19,25 @@ func createGroupInfoPayload(ctx context.Context, evt *events.GroupInfo, actionTy
 	payload := make(map[string]any)
 
 	// Add group chat ID (groups use @g.us, not @lid, so no LID resolution needed)
-	payload["chat_id"] = evt.JID.ToNonAD().String()
+	groupJID := evt.JID.ToNonAD().String()
+	payload["chat_id"] = groupJID
+
+	// Include cached group subject when already known (non-blocking)
+	if client != nil && client.Store != nil {
+		if groupName, ok := getCachedGroupName(groupNameCacheDeviceID(client), groupJID); ok && hasDisplayName(groupName) {
+			payload["group_name"] = groupName
+		}
+	}
 
 	// Add action type and affected users (with LID resolution)
+	normalizedJIDs := jidsToStrings(ctx, jids, client)
 	payload["type"] = actionType
-	payload["jids"] = jidsToStrings(ctx, jids, client)
+	payload["jids"] = normalizedJIDs
+
+	// Include known participant display names without falling back to raw IDs
+	if participantNames := resolveGroupParticipantNames(ctx, actionType, jids, normalizedJIDs, client); len(participantNames) > 0 {
+		payload["participant_names"] = participantNames
+	}
 
 	// Wrap in payload structure
 	body["payload"] = payload
@@ -36,6 +50,151 @@ func createGroupInfoPayload(ctx context.Context, evt *events.GroupInfo, actionTy
 	}
 
 	return body
+}
+
+func resolveGroupParticipantNames(ctx context.Context, actionType string, rawJIDs []types.JID, normalizedJIDs []string, client *whatsmeow.Client) map[string]string {
+	if len(rawJIDs) == 0 || client == nil {
+		return nil
+	}
+	contacts := sessionContacts(ctx, client)
+	var altJID func(context.Context, types.JID) types.JID
+	if client.Store != nil && client.Store.LIDs != nil {
+		altJID = func(lookupCtx context.Context, jid types.JID) types.JID {
+			other, err := client.Store.GetAltJID(lookupCtx, jid.ToNonAD())
+			if err != nil {
+				return types.EmptyJID
+			}
+			return other.ToNonAD()
+		}
+	}
+	var verifiedNames func(context.Context, []types.JID) map[types.JID]string
+	if actionType == "join" && client.IsConnected() {
+		verifiedNames = func(lookupCtx context.Context, targets []types.JID) map[types.JID]string {
+			qCtx, cancel := context.WithTimeout(lookupCtx, 3*time.Second)
+			defer cancel()
+			resp, err := client.GetUserInfo(qCtx, targets)
+			if err != nil || len(resp) == 0 {
+				return nil
+			}
+			out := make(map[types.JID]string, len(resp))
+			for jid, info := range resp {
+				if info.VerifiedName != nil && info.VerifiedName.Details != nil {
+					if name := info.VerifiedName.Details.GetVerifiedName(); hasDisplayName(name) {
+						out[jid.ToNonAD()] = name
+					}
+				}
+			}
+			return out
+		}
+	}
+	return resolveGroupParticipantNamesWith(ctx, rawJIDs, normalizedJIDs, contacts, altJID, verifiedNames)
+}
+
+func isUsableGroupParticipantName(name, normKey string, rawJID types.JID) bool {
+	if !hasDisplayName(name) || IsRedactedPhoneMask(name) {
+		return false
+	}
+	if name == normKey || name == rawJID.ToNonAD().String() || name == rawJID.User {
+		return false
+	}
+	if parsed, err := types.ParseJID(normKey); err == nil && name == parsed.User {
+		return false
+	}
+	return true
+}
+
+func resolveGroupParticipantNamesWith(
+	ctx context.Context,
+	rawJIDs []types.JID,
+	normalizedJIDs []string,
+	contacts contactInfoGetter,
+	altJID func(context.Context, types.JID) types.JID,
+	verifiedNames func(context.Context, []types.JID) map[types.JID]string,
+) map[string]string {
+	if len(rawJIDs) == 0 {
+		return nil
+	}
+	names := make(map[string]string)
+	type missingEntry struct {
+		normKey   string
+		rawJID    types.JID
+		lookupJID types.JID
+	}
+	var missing []missingEntry
+
+	for i, rawJID := range rawJIDs {
+		normKey := rawJID.ToNonAD().String()
+		if i < len(normalizedJIDs) && normalizedJIDs[i] != "" {
+			normKey = normalizedJIDs[i]
+		}
+		parsed, err := types.ParseJID(normKey)
+		hasParsed := err == nil && !parsed.IsEmpty()
+		primary := rawJID.ToNonAD()
+		if hasParsed {
+			primary = parsed.ToNonAD()
+		}
+
+		var merged types.ContactInfo
+		mergeFrom := func(target types.JID) {
+			if contacts == nil || target.IsEmpty() {
+				return
+			}
+			stored, err := contacts.GetContact(ctx, target.ToNonAD())
+			if err != nil || !stored.Found {
+				return
+			}
+			merged.Found = true
+			if !hasDisplayName(merged.FullName) {
+				merged.FullName = stored.FullName
+			}
+			if !hasDisplayName(merged.PushName) {
+				merged.PushName = stored.PushName
+			}
+			if !hasDisplayName(merged.BusinessName) {
+				merged.BusinessName = stored.BusinessName
+			}
+		}
+
+		mergeFrom(primary)
+		if rawJID.ToNonAD() != primary {
+			mergeFrom(rawJID.ToNonAD())
+		}
+		if altJID != nil && (!merged.Found || !hasDisplayName(PreferredContactDisplayName(merged, ""))) {
+			if alt := altJID(ctx, primary); !alt.IsEmpty() && alt != primary && alt != rawJID.ToNonAD() {
+				mergeFrom(alt)
+			}
+		}
+
+		name := PreferredContactDisplayName(merged, "")
+		if isUsableGroupParticipantName(name, normKey, rawJID) {
+			names[normKey] = name
+			continue
+		}
+		if verifiedNames != nil && !primary.IsEmpty() {
+			missing = append(missing, missingEntry{normKey: normKey, rawJID: rawJID, lookupJID: primary})
+		}
+	}
+
+	if len(missing) > 0 && verifiedNames != nil {
+		targets := make([]types.JID, 0, len(missing))
+		seen := make(map[types.JID]struct{}, len(missing))
+		for _, entry := range missing {
+			if _, ok := seen[entry.lookupJID]; !ok {
+				seen[entry.lookupJID] = struct{}{}
+				targets = append(targets, entry.lookupJID)
+			}
+		}
+		if found := verifiedNames(ctx, targets); len(found) > 0 {
+			for _, entry := range missing {
+				if name := found[entry.lookupJID]; isUsableGroupParticipantName(name, entry.normKey, entry.rawJID) {
+					names[entry.normKey] = name
+				} else if name := found[entry.rawJID.ToNonAD()]; isUsableGroupParticipantName(name, entry.normKey, entry.rawJID) {
+					names[entry.normKey] = name
+				}
+			}
+		}
+	}
+	return names
 }
 
 // jidsToStrings converts a slice of JIDs to a slice of strings, resolving LIDs to phone numbers

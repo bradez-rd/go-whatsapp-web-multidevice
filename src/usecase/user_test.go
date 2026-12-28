@@ -117,6 +117,20 @@ func TestLookupLID(t *testing.T) {
 	}
 }
 
+func TestCleanInfoDisplayName(t *testing.T) {
+	jid := types.NewJID("5493764678243", types.DefaultUserServer)
+	lid := "58712303611970@lid"
+
+	require.Equal(t, "Lautaro", cleanInfoDisplayName("Lautaro", jid, lid))
+	require.Equal(t, "Acme * Corp", cleanInfoDisplayName("Acme * Corp", jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName("5493764678243", jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName("5493764678243@s.whatsapp.net", jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName("58712303611970", jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName(lid, jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName("+1∙∙∙∙∙∙∙∙80", jid, lid))
+	require.Equal(t, "", cleanInfoDisplayName("+54 •••• 43", jid, lid))
+}
+
 func TestIsOnWhatsAppRejectsInvalidPhoneBeforeLookup(t *testing.T) {
 	ctx := whatsapp.ContextWithDevice(context.Background(), &whatsapp.DeviceInstance{})
 	for _, phone := range []string{

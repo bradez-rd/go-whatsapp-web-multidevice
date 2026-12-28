@@ -160,6 +160,29 @@ func hasDisplayName(value string) bool {
 	return strings.TrimSpace(value) != ""
 }
 
+// IsRedactedPhoneMask reports whether value is an obfuscated phone number
+// returned by WhatsApp for anonymous community members (e.g. "+1∙∙∙∙∙∙∙∙80").
+func IsRedactedPhoneMask(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	hasMask := false
+	hasDigit := false
+	for _, r := range trimmed {
+		switch {
+		case r == '∙' || r == '•' || r == '·' || r == '*':
+			hasMask = true
+		case r >= '0' && r <= '9':
+			hasDigit = true
+		case r == '+' || r == '-' || r == '(' || r == ')' || r == ' ':
+		default:
+			return false
+		}
+	}
+	return hasMask && hasDigit
+}
+
 func addSenderDisplayName(ctx context.Context, client *whatsmeow.Client, payload map[string]any, isFromMe bool, livePushName string) {
 	senderJID, ok := payload["from"].(string)
 	if !ok || senderJID == "" {
