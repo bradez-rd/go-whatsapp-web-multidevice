@@ -57,7 +57,7 @@ func TestExtractContextMetadata(t *testing.T) {
 	}
 	for _, msg := range []*waE2E.Message{
 		nil, {}, {Conversation: proto.String("ordinary")},
-		{ExtendedTextMessage: &waE2E.ExtendedTextMessage{ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{"mention@s.whatsapp.net"}, IsForwarded: proto.Bool(true)}}},
+		{ExtendedTextMessage: &waE2E.ExtendedTextMessage{ContextInfo: &waE2E.ContextInfo{IsForwarded: proto.Bool(true)}}},
 		{EphemeralMessage: &waE2E.FutureProofMessage{}},
 	} {
 		require.Empty(t, ExtractContextMetadata(msg))
@@ -100,7 +100,24 @@ func TestExtractContextMetadataAuthorWithoutAReplyIsNotStored(t *testing.T) {
 	msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{ContextInfo: &waE2E.ContextInfo{
 		Participant: proto.String("628123456789@s.whatsapp.net"),
 	}}}
-	require.Equal(t, "", ExtractContextMetadata(msg), "metadata stays about replies only")
+	require.Equal(t, "", ExtractContextMetadata(msg), "a participant alone does not imply a reply")
+}
+
+func TestExtractContextMetadataMentions(t *testing.T) {
+	forwarded := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{ContextInfo: &waE2E.ContextInfo{
+		MentionedJID: []string{"123@s.whatsapp.net"}, IsForwarded: proto.Bool(true),
+	}}}
+	require.JSONEq(t, `{"mentioned_jids":["123@s.whatsapp.net"]}`, ExtractContextMetadata(forwarded))
+	ci := &waE2E.ContextInfo{NonJIDMentions: proto.Uint32(1)}
+	msg := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: ci}}
+	require.JSONEq(t, `{"mentions_everyone":true}`, ExtractContextMetadata(msg))
+	ci.GroupMentions = []*waE2E.GroupMention{
+		{GroupJID: proto.String("123@g.us")}, {GroupJID: proto.String("123@g.us")}, {GroupJID: proto.String("456@lid")},
+	}
+	ci.MentionedJID = []string{"123:1@s.whatsapp.net", "123@s.whatsapp.net", "456@lid", "invalid"}
+	ci.StanzaID = proto.String("parent")
+	ci.Participant = proto.String("789@lid")
+	require.JSONEq(t, `{"replied_to_id":"parent","replied_to_sender":"789@lid","mentioned_jids":["123@s.whatsapp.net","456@lid"],"mentions_everyone":true,"group_mentions":["123@g.us"]}`, ExtractContextMetadata(msg))
 }
 
 func TestExtractMentionedJIDs(t *testing.T) {

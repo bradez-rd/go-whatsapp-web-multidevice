@@ -9724,7 +9724,7 @@ components:
         context_metadata:
           type: string
           example: '{"replied_to_id":"AC625C65EA7143E71D784176C4A90A93"}'
-          description: JSON string containing the replied-to message ID when reply context is known. Captured from live, sent, and history-sync messages. Omitted when no reply context is available, including older stored rows until they are reingested with context.
+          description: Optional JSON string with replied_to_id, replied_to_sender, mentioned_jids (including LIDs), mentions_everyone and group_mentions. Mentions do not require a reply. Older rows retain their available fields until reingested with context.
         filename:
           type: string
           example: 'photo.jpg'

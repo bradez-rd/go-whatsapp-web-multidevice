@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"slices"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -458,18 +457,7 @@ func buildMentionFields(ctx context.Context, client *whatsmeow.Client, evt *even
 	if utils.MentionsEveryone(evt.Message) {
 		payload["mentions_everyone"] = true
 	}
-	var groups []string
-	for _, group := range utils.ExtractContextInfo(utils.UnwrapMessage(evt.Message)).GetGroupMentions() {
-		raw := group.GetGroupJID()
-		jid, err := types.ParseJID(raw)
-		if err != nil || jid.Server != types.GroupServer || jid.User == "" || jid.ToNonAD().String() != raw {
-			continue
-		}
-		if !slices.Contains(groups, raw) {
-			groups = append(groups, raw)
-		}
-	}
-	if len(groups) > 0 {
+	if groups := utils.ExtractGroupMentions(evt.Message); len(groups) > 0 {
 		payload["group_mentions"] = groups
 	}
 }

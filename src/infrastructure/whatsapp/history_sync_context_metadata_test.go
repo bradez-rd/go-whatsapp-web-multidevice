@@ -46,6 +46,15 @@ func TestProcessHistorySyncPreservesContextMetadata(t *testing.T) {
 		mediaType       string
 	}{
 		{
+			name: "mention without a reply",
+			message: &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+				Text:        proto.String("@123"),
+				ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{"123@lid"}},
+			}},
+			contextMetadata: `{"mentioned_jids":["123@lid"]}`,
+			content:         "@123",
+		},
+		{
 			name:            "direct reply",
 			message:         reply("direct-parent"),
 			contextMetadata: `{"replied_to_id":"direct-parent","replied_to_sender":"` + chatJID + `"}`,
