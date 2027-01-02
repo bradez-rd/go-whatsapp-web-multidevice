@@ -212,7 +212,18 @@ func buildEventPayload(ctx context.Context, client *whatsmeow.Client, evt *event
 			}
 		}
 		if key := reactionMessage.GetKey(); key != nil {
-			payload["reacted_message_id"] = key.GetID()
+			if key.GetID() != "" {
+				payload["reacted_message_id"] = key.GetID()
+			}
+			if key.FromMe != nil {
+				payload["reacted_from_me"] = key.GetFromMe()
+			}
+			if key.GetRemoteJID() != "" {
+				payload["reacted_chat"] = key.GetRemoteJID()
+			}
+			if key.GetParticipant() != "" {
+				addJIDField(ctx, client, payload, "reacted_participant", key.GetParticipant())
+			}
 		}
 		return EventTypeMessageReaction, payload
 	}

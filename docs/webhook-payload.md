@@ -438,7 +438,9 @@ The `info` object above is shortened; it carries every `MessageInfo` field.
     "timestamp": "2023-10-15T10:40:00Z",
     "is_from_me": false,
     "reaction": "👍",
-    "reacted_message_id": "3EB0C127D7BACC83D6A1"
+    "reacted_message_id": "3EB0C127D7BACC83D6A1",
+    "reacted_from_me": false,
+    "reacted_chat": "628987654321@s.whatsapp.net"
   }
 }
 ```
@@ -446,6 +448,21 @@ The `info` object above is shortened; it carries every `MessageInfo` field.
 For a removal, `reaction` is an empty string. The optional `removed_reaction`
 contains the removed emoji when it was available in GOWA's chat storage. It is
 omitted when the original reaction is unknown.
+
+Optional target key fields are included when present on the incoming reaction key:
+- `reacted_from_me`: whether the reacted message/status belonged to this account.
+- `reacted_chat`: remote JID from the reaction key (e.g. `status@broadcast` for status reactions).
+- `reacted_participant` / `reacted_participant_lid`: author JID of the reacted group message or status (with LID resolution following the same convention as `from` / `from_lid`).
+
+Note on status reactions: unlike status posts (which use event `status.message`),
+reactions to WhatsApp statuses remain `event: "message.reaction"` with
+`payload.chat_id: "status@broadcast"` for backward compatibility with existing
+event allow-lists.
+
+Note on field naming across interfaces: the `message.reaction` webhook identifies
+the reactor as `from` / `from_name` / `sender_display_name`, whereas the REST chat
+history endpoint (`GET /chat/{jid}/messages`) returns `reactions[].sender_jid` /
+`reactions[].sender_display_name` / `reactions[].is_from_me`.
 
 ### Poll Messages
 

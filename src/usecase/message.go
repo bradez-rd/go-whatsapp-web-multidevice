@@ -1079,6 +1079,10 @@ func (service serviceMessage) DownloadMedia(ctx context.Context, request domainM
 	if utils.IsExpiredMediaError(err) {
 		extractedMedia, err = service.recoverExpiredMedia(ctx, client, message, dateDir, err)
 	}
+	// A CDN denial alone is recoverable. Only the phone can confirm its copy is gone.
+	if errors.Is(err, whatsmeow.ErrMediaNotAvailableOnPhone) {
+		return response, pkgError.Gone("media is no longer available on the phone")
+	}
 	if err != nil {
 		return response, fmt.Errorf("failed to download media: %w", err)
 	}

@@ -174,7 +174,7 @@ func proxyCheckFailure(err error) string {
 		return "host not found"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return "timed out"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(reason, "connection refused") || strings.Contains(reason, "actively refused"):
 		return "connection refused"
 	case strings.Contains(reason, "407") || strings.Contains(reason, "authentication failed"):
 		return "proxy refused the credentials"

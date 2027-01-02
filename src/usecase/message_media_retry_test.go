@@ -14,6 +14,7 @@ import (
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
 	domainMessage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/message"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/whatsapp"
+	pkgError "github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/error"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
 	"github.com/stretchr/testify/require"
 	"go.mau.fi/whatsmeow"
@@ -172,6 +173,19 @@ func TestDownloadMediaRecoveryKeepsConcurrentEdit(t *testing.T) {
 	stored := storedExpiredImage(t, f)
 	require.Equal(t, "edited caption", stored.Content)
 	require.Equal(t, cdn.freshPath, stored.DirectPath)
+}
+
+func TestDownloadMediaGoneWhenPhoneHasNoCopy(t *testing.T) {
+	f, cdn := newMediaRetryFixture(t)
+	cdn.reuploadErr = fmt.Errorf("media re-upload failed: %w", whatsmeow.ErrMediaNotAvailableOnPhone)
+
+	_, err := downloadExpiredImage(f)
+
+	var gone pkgError.GenericError
+	require.ErrorAs(t, err, &gone)
+	require.Equal(t, 410, gone.StatusCode())
+	require.Equal(t, "GONE", gone.ErrCode())
+	require.Equal(t, cdn.expiredPath, storedExpiredImage(t, f).DirectPath)
 }
 
 func TestDownloadMediaKeepsOriginalErrorWhenReuploadRequestFails(t *testing.T) {

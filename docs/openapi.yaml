@@ -3927,6 +3927,8 @@ paths:
                 $ref: '#/components/schemas/ErrorNotFound'
         '409':
           $ref: '#/components/responses/DeviceNotReady'
+        '410':
+          description: The media expired or the phone confirmed that it no longer has a copy (GONE).
         '500':
           description: Internal Server Error
           content:

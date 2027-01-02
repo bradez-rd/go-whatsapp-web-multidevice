@@ -226,6 +226,38 @@ func TestBuildEventPayloadReactionWithoutKeyDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestBuildEventPayloadStatusReactionIncludesKeyMetadata(t *testing.T) {
+	evt := reactionEventForTest("reaction-status-1", "STATUS123", "💚")
+	evt.Info.Chat = types.StatusBroadcastJID
+	evt.Info.IsFromMe = true
+	evt.Message.ReactionMessage.Key.FromMe = protoBool(false)
+	evt.Message.ReactionMessage.Key.RemoteJID = protoString("status@broadcast")
+	evt.Message.ReactionMessage.Key.Participant = protoString("12345678901234@lid")
+
+	eventType, payload := buildEventPayload(context.Background(), nil, evt)
+	if eventType != EventTypeMessageReaction {
+		t.Fatalf("expected event type %s, got %s", EventTypeMessageReaction, eventType)
+	}
+	if got := payload["chat_id"]; got != "status@broadcast" {
+		t.Fatalf("expected chat_id status@broadcast, got %v", got)
+	}
+	if got := payload["reacted_message_id"]; got != "STATUS123" {
+		t.Fatalf("expected reacted_message_id STATUS123, got %v", got)
+	}
+	if got, ok := payload["reacted_from_me"].(bool); !ok || got {
+		t.Fatalf("expected reacted_from_me=false, got %v (ok=%v)", payload["reacted_from_me"], ok)
+	}
+	if got := payload["reacted_chat"]; got != "status@broadcast" {
+		t.Fatalf("expected reacted_chat status@broadcast, got %v", got)
+	}
+	if got := payload["reacted_participant"]; got != "12345678901234@lid" {
+		t.Fatalf("expected reacted_participant 12345678901234@lid, got %v", got)
+	}
+	if got := payload["reacted_participant_lid"]; got != "12345678901234@lid" {
+		t.Fatalf("expected reacted_participant_lid 12345678901234@lid, got %v", got)
+	}
+}
+
 func protoString(value string) *string {
 	return &value
 }

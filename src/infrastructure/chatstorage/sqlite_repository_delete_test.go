@@ -550,7 +550,15 @@ func checkDeleteChat(t *testing.T, repo *SQLRepository) {
 	// Live events save the poll catalogue and chat before their message row.
 	// An acknowledgement can arrive in between the three writes.
 	seedChatMessage(t, repo, "a", chat, "old", "old message", at)
+	// Windows timers can quantize consecutive time.Now() calls to the same tick.
+	afterOld := time.Now()
+	for !time.Now().After(afterOld) {
+		time.Sleep(time.Millisecond)
+	}
 	before := time.Now()
+	for !time.Now().After(before) {
+		time.Sleep(time.Millisecond)
+	}
 	require.NoError(t, repo.UpsertPollDefinition(&domainChatStorage.PollDefinition{
 		DeviceID: "a", ChatJID: chat, PollMessageID: "pending", Question: "New poll",
 		UpdatedAt: at, // Same WhatsApp timestamp, stored after the request began.

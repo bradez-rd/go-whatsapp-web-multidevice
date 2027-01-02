@@ -34,7 +34,7 @@ func TestWebSocketForwardingWithoutHTTPDelivery(t *testing.T) {
 		binary, err := os.Executable()
 		require.NoError(t, err)
 		proc, err := os.StartProcess(binary, []string{binary, "-test.run=^" + t.Name() + "$", "-test.timeout=20s"}, &os.ProcAttr{
-			Env: []string{"GOWA_TEST_WS_HUB=1"}, Files: []*os.File{nil, os.Stdout, os.Stderr},
+			Env: append(os.Environ(), "GOWA_TEST_WS_HUB=1"), Files: []*os.File{nil, os.Stdout, os.Stderr},
 		})
 		require.NoError(t, err)
 		state, err := proc.Wait()

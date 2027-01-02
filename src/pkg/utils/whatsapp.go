@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -42,6 +43,7 @@ var knownDocumentMIMEByExtension = map[string]string{
 	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	".ppt":  "application/vnd.ms-powerpoint",
 	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".zip":  "application/zip",
 }
 
 var knownDocumentExtensionByMIME map[string]string
@@ -1027,8 +1029,10 @@ func StorageExtension(originalFilename, mimeType string) string {
 // filename), the allowlist replace removes anything else that could confuse
 // a filesystem, and the length cap keeps the final path within OS limits.
 func sanitizeFilenameComponent(name string) string {
-	name = filepath.Base(name)
-	if name == "." || name == ".." || name == string(filepath.Separator) {
+	// Use POSIX path.Base so backslash-separated traversal inputs are neutralized
+	// consistently across Linux and Windows by reUnsafeFilenameChars below.
+	name = path.Base(name)
+	if name == "." || name == ".." || name == "/" {
 		name = "file"
 	}
 	name = reUnsafeFilenameChars.ReplaceAllString(name, "_")
